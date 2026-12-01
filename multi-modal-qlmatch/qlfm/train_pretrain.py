@@ -46,11 +46,13 @@ def get_args(argv=None):
     ap.add_argument("--cell-ticks", type=int, default=64)
     ap.add_argument("--max-tokens", type=int, default=4096)
     # #16: new tokenizers and 3D blobs (defaults = models before #16)
-    ap.add_argument("--charge-stem", default="mlp", choices=["mlp", "cnn"], help="cnn: sparse-conv stem (pimm venv)")
+    ap.add_argument("--charge-stem", default="mlp", choices=["mlp", "cnn", "hybrid"], help="cnn / hybrid: sparse-conv stems (pimm venv)")
     ap.add_argument("--pos3d", type=int, default=0, help="3D position embedding of charge tokens from blobs")
     ap.add_argument("--light-tok", default="pmt", choices=["pmt", "flash", "pmt_flash"])
     ap.add_argument("--pmt-pos", default="v1", choices=["v1", "v2"])
     ap.add_argument("--blobs", type=int, default=0, help="3D Wire-Cell blob voxel tokens")
+    ap.add_argument("--stem-visible-only", type=int, default=0,
+                    help="1: the charge stem sees only hits of visible (unmasked, uncapped) tokens (default 0 = P3)")
     ap.add_argument("--blob-voxel", type=float, default=10.0)
     ap.add_argument("--max-blob-tokens", type=int, default=4096)
     ap.add_argument("--blob-mask-ratio", type=float, default=0.6)
@@ -118,7 +120,8 @@ def build(args):
         return fm, SelfDistill(fm)
     mcfg = MAECfg(mask_ratio=args.mask_ratio, light_weight=args.light_weight, strip_frac=args.strip_frac,
                   target_norm=bool(args.target_norm), blob_mask_ratio=args.blob_mask_ratio,
-                  blob_weight=args.blob_weight, aux3d_weight=args.aux3d_weight, aux3d_dims=args.aux3d_dims)
+                  blob_weight=args.blob_weight, aux3d_weight=args.aux3d_weight, aux3d_dims=args.aux3d_dims,
+                  stem_visible_only=bool(args.stem_visible_only))
     if args.method == "jepa":
         from qlfm.models.jepa import JEPA
         return fm, JEPA(fm, mcfg, momentum=(args.jepa_ema, 1.0), target_layers=args.jepa_layers,
@@ -239,11 +242,14 @@ def main(argv=None):
 
     # perturb() reads hit_nu_edep to pick the simulated hits; the aux 3D head (#16) needs the per-hit truth position
     truth = args.domain != "sim" or args.width != "native" or args.aux3d_weight > 0
-    ds = EventDataset(corpus, train_idx, truth=truth)
+    blobs = bool(args.blobs or args.pos3d)           # the loader skips the blob arrays when nothing consumes them
+    ds = EventDataset(corpus, train_idx, truth=truth, blobs=blobs)
+    if not blobs:
+        assert not any(k.startswith(("blob_", "hb_")) for k in ds[0]), "blob arrays loaded although --blobs 0"
     loader = torch.utils.data.DataLoader(
         ds, batch_size=args.bs, sampler=InfiniteSampler(len(ds), args.seed * 1000 + rank * 7 + step),
         collate_fn=collate, num_workers=args.workers, pin_memory=True, persistent_workers=True, prefetch_factor=4)
-    vds = EventDataset(corpus, val_idx[rank::world], truth=truth)
+    vds = EventDataset(corpus, val_idx[rank::world], truth=truth, blobs=blobs)
     vloader = torch.utils.data.DataLoader(vds, batch_size=args.bs, collate_fn=collate, num_workers=2)
     n_val_batches = len(vds) // args.bs
 

@@ -1,0 +1,18 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N abl1_s3
+#PBS -q preemptable
+#PBS -l select=1:system=polaris
+#PBS -l walltime=00:20:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r y
+# Architecture ablation round 1, stage 3: W/abl1/summary.md (plan section 8 table, pretrain val losses, throughput,
+# node-hours) and COMPLETE.
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-abl1/multi-modal-qlmatch}
+source $QLFM_ROOT/scripts/abl1_common.sh
+cd $QLFM_ROOT
+status 3 "job started ($PBS_JOBID) retry=$RETRY queue=${PBS_QUEUE}"
+check_code 3 || exit 3
+$PY scripts/abl1_summary.py --abl $ABL > $ABL/logs/s3_summary.log 2>&1 || { status 3 "summary FAILED (see logs/s3_summary.log)"; rmdir $ABL/tasks/s3.lock 2>/dev/null; chain_forward 3 ""; exit 2; }
+status 3 "COMPLETE: $ABL/summary.md written"
