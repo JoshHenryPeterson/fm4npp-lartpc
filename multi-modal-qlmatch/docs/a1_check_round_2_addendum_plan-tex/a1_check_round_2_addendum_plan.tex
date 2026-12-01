@@ -1,0 +1,175 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{graphicx,float,caption}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=1pt,topsep=3pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt}
+\title{\textbf{A1 check, round 2 addendum: plan}}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\vspace{-3em}
+Date: 2026-12-01. Status: plan only; nothing has been run.
+
+Deliverable: \texttt{docs/\allowbreak{}technote\_\allowbreak{}a1\_\allowbreak{}round2\_\allowbreak{}addendum.pdf}, which remakes Figure 1 of \texttt{docs/\allowbreak{}technote\_\allowbreak{}a1\_\allowbreak{}round2.pdf} as the reviewer asked.
+
+Paths:
+
+\begin{itemize}
+\item R = \texttt{/\allowbreak{}lus/\allowbreak{}eagle/\allowbreak{}projects/\allowbreak{}LArTPC\_\allowbreak{}FM/\allowbreak{}jpeterso/\allowbreak{}fm4npp-lartpc/\allowbreak{}multi-modal-qlmatch}
+\item W = \texttt{/\allowbreak{}lus/\allowbreak{}eagle/\allowbreak{}projects/\allowbreak{}LArTPC\_\allowbreak{}FM/\allowbreak{}jpeterso/\allowbreak{}fm4npp-lartpc-work}
+\item Y = \texttt{/\allowbreak{}lus/\allowbreak{}eagle/\allowbreak{}projects/\allowbreak{}neutrinoGPU/\allowbreak{}yuhw/\allowbreak{}fm4npp-lartpc-work}
+\end{itemize}
+\section{Background and request}
+Figure 1 of the round-2 tech note is \texttt{W/\allowbreak{}a1\_\allowbreak{}round2/\allowbreak{}figures/\allowbreak{}a1r2\_\allowbreak{}width\_\allowbreak{}T1\_\allowbreak{}qwtd\_\allowbreak{}abs.pdf}, made by \texttt{R/\allowbreak{}scripts/\allowbreak{}a1\_\allowbreak{}round2\_\allowbreak{}figures.py}. It shows absolute T1 (charge-weighted $\nu$/cosmic hit F1) for qlfm-M CL and qlfm-M C + XF under seven hit-width variants. The values are means over seeds 0--2 of the \texttt{s3/\allowbreak{}mt} 1\%-label fine-tunes.
+
+Reviewer comment: remake the figure with
+
+\begin{itemize}
+\item only two variants, \texttt{nominal} and \texttt{w\_\allowbreak{}meas3d};
+\item three models: CL, C + XF, and a charge-only model \textbf{C} that never has access to light.
+\end{itemize}
+\section{Facts that shape the plan}
+\begin{enumerate}
+\item \textbf{CL and C + XF need no new runs.}
+\begin{itemize}
+\item \texttt{W/\allowbreak{}a1r2/\allowbreak{}full/\allowbreak{}s3\_\allowbreak{}mt\_\allowbreak{}qlfm\_\allowbreak{}M\_\allowbreak{}\{CL,C\_\allowbreak{}xf\}\_\allowbreak{}finetune\_\allowbreak{}f0.01\_\allowbreak{}s\{0,1,2\}/\allowbreak{}metrics.json} already holds \texttt{results.hit.\{nominal,w\_\allowbreak{}meas3d\}} (score, CI, delta, by\_plane).
+\item It also holds \texttt{results.evt\_\allowbreak{}nu}.
+\item Predictions were saved for exactly these two variants (\texttt{preds\_\allowbreak{}nominal.npz}, \texttt{preds\_\allowbreak{}w\_\allowbreak{}meas3d.npz}), so the per-event median T1 is available too.
+\end{itemize}
+\item \textbf{No charge-only C model exists.}
+\begin{itemize}
+\item \texttt{Y/\allowbreak{}s3/\allowbreak{}mt} contains only \texttt{qlfm\_\allowbreak{}M\_\allowbreak{}CL}, \texttt{qlfm\_\allowbreak{}M\_\allowbreak{}C\_\allowbreak{}xf} and \texttt{panda\_\allowbreak{}xf}.
+\item The nearest existing runs do not fit:
+\begin{itemize}
+\item \texttt{Y/\allowbreak{}r3/\allowbreak{}qlfm\_\allowbreak{}M\_\allowbreak{}C/\allowbreak{}\{hit,evt\_\allowbreak{}nu\}} are single-task with \texttt{late\_\allowbreak{}light=1}, so they see light.
+\item \texttt{Y/\allowbreak{}r4/\allowbreak{}t5/\allowbreak{}qlfm\_\allowbreak{}M\_\allowbreak{}C\_\allowbreak{}pre0.90/\allowbreak{}light} has only a T5 head.
+\end{itemize}
+\item C + XF is not charge-only: it uses the charge-only encoder \texttt{Y/\allowbreak{}pre/\allowbreak{}m\_\allowbreak{}c\_\allowbreak{}f0.90/\allowbreak{}fm.pt} plus \texttt{--late-light 2} (cross-attention light fusion).
+\end{itemize}
+\item \textbf{How to make C light-free} (\texttt{R/\allowbreak{}qlfm/\allowbreak{}train\_\allowbreak{}multitask.py}):
+\begin{itemize}
+\item The \texttt{m\_\allowbreak{}c\_\allowbreak{}f0.90} backbone has no light module (\texttt{light\_\allowbreak{}on} False).
+\item \texttt{--late-light 0} (the default) builds no \texttt{LateLight} or \texttt{XFusion} (lines 119--131).
+\item The \texttt{light} task (T5) uses light as a regression target, through the light head (lines 163, 179). So C must drop \texttt{light} from \texttt{--tasks}.
+\item C therefore trains on \texttt{hit,evt\_\allowbreak{}nu,flavor,energy}, the s3 default tasks minus \texttt{light}. This keeps the multi-task setup as close as possible to CL and C + XF; T1 and T2 heads are unchanged.
+\end{itemize}
+\item \textbf{\texttt{qlfm/\allowbreak{}eval\_\allowbreak{}perturb.py} should run on C unmodified.}
+\begin{itemize}
+\item \texttt{load\_\allowbreak{}run} (around line 536) rebuilds the model from \texttt{metrics.json} (\texttt{fm}, \texttt{late\_\allowbreak{}light}, \texttt{tasks}).
+\item Native light is read only for the T2 bright-subset selection and for T5. It is never fed to a \texttt{late\_\allowbreak{}light=0} model.
+\item Do not pass \texttt{--t5-targets}.
+\item The smoke run (§3.2) confirms all of this.
+\end{itemize}
+\item \textbf{Cost reference.}
+\begin{itemize}
+\item The C + XF s3 fine-tune took 44 min (\texttt{minutes} key); CL took about 60 min.
+\item One round-2 eval (seven variants, n-boot 1000) took about 12 min; two variants will take less.
+\end{itemize}
+\end{enumerate}
+\section{Runs}
+\subsection{Fine-tune C (3 runs)}
+Use the same command as the C + XF line in \texttt{Y/\allowbreak{}tasks/\allowbreak{}s3\_\allowbreak{}mt.txt}, with no \texttt{--late-light} and with \texttt{--tasks} set, for seeds S = 0, 1, 2:
+
+\begin{small}\begin{verbatim}
+python -m qlfm.train_multitask --mode finetune \
+  --fm Y/pre/m_c_f0.90/fm.pt --tasks hit,evt_nu,flavor,energy \
+  --label-frac 0.01 --max-steps 6000 --seed S \
+  --n-test 10000 --n-test-light 10000 --n-val 2000 --eval-every 500 \
+  --out W/a1r2add/s3/mt/qlfm_M_C/finetune/f0.01_sS
+\end{verbatim}\end{small}
+\begin{itemize}
+\item Outputs go under W, so nothing is written to Y.
+\item Queue: \texttt{R/\allowbreak{}scripts/\allowbreak{}pbs/\allowbreak{}a1r2add.pbs}, modelled on \texttt{a1r2\_\allowbreak{}all.pbs}. It uses the debug queue, 1 node and 1 h walltime, and runs the 3 seeds in parallel on 3 GPUs with \texttt{scripts/\allowbreak{}run\_\allowbreak{}queue.sh}.
+\item Acceptance checks:
+\begin{itemize}
+\item \texttt{metrics.json} has \texttt{late\_\allowbreak{}light: 0}, tasks without \texttt{light}, and \texttt{fm} set to \texttt{m\_\allowbreak{}c\_\allowbreak{}f0.90}.
+\item The model has no light parameters (assert in the job: no \texttt{light}, \texttt{fusion} or \texttt{light\_\allowbreak{}on}).
+\item The in-run hit and evt\_nu scores are finite.
+\end{itemize}
+\end{itemize}
+\subsection{Width evaluation of C (3 runs)}
+In the same job, after the fine-tunes, run:
+
+\begin{small}\begin{verbatim}
+python -m qlfm.eval_perturb --run W/a1r2add/s3/mt/qlfm_M_C/finetune/f0.01_sS \
+  --tasks hit,evt_nu --variants w_meas3d --save-preds nominal,w_meas3d \
+  --n-boot 1000 --out W/a1r2add/full/s3_mt_qlfm_M_C_finetune_f0.01_sS
+\end{verbatim}\end{small}
+\begin{itemize}
+\item Run a smoke test first, on s0 with \texttt{--n-boot 200}. Acceptance checks:
+\begin{itemize}
+\item nominal T1 equals the training-time test score within 1e-3;
+\item \texttt{w\_\allowbreak{}meas3d} changes only \texttt{hit\_\allowbreak{}rms} of simulated-$\nu$ hits (same check as round 2);
+\item the run does not error on the missing light head.
+\end{itemize}
+\item Add C to the summary: extend \texttt{scripts/\allowbreak{}a1r2\_\allowbreak{}summarize.py}, or write \texttt{scripts/\allowbreak{}a1r2add\_\allowbreak{}summarize.py}, to write \texttt{W/\allowbreak{}a1r2add/\allowbreak{}full/\allowbreak{}summary.md}.
+\end{itemize}
+\textbf{Budget:} about 1 node-hour in total, in one debug job of about 60--75 min: fine-tune about 45 min, then smoke and eval about 15 min. If the debug queue's 1 h limit is too tight, split the job into two, chained with \texttt{qsub -W depend=afterok}.
+
+\section{Figure}
+\begin{itemize}
+\item Write a new script, \texttt{R/\allowbreak{}scripts/\allowbreak{}a1r2add\_\allowbreak{}figure.py}. Do not edit \texttt{a1\_\allowbreak{}round2\_\allowbreak{}figures.py}: it is monolithic and checks every number against tech-note §2.2.
+\begin{itemize}
+\item Reuse its style: colours, fonts, the 0--1 y-axis, \texttt{pdf.fonttype=42}, and the 7.0 $\times$ 3.8 size.
+\item Grouped bars: x = \{\texttt{nominal}, \texttt{w\_\allowbreak{}meas3d}\}, with three bars per group, CL (\texttt{\#2a78d6}), C + XF (\texttt{\#eb6834}) and C (a third colour from the same palette, checked with the dataviz validator).
+\item Bar height = mean over 3 seeds; error bar = seed SD (ddof = 1), as in Figure 1.
+\item Label each bar with its value, and label the drop on the \texttt{w\_\allowbreak{}meas3d} group.
+\end{itemize}
+\item Consistency check: the CL and C + XF numbers must equal the round-2 §2.2 values within 2e-4. The script asserts this from the \texttt{metrics.json} files.
+\item Outputs:
+\begin{itemize}
+\item main: \texttt{W/\allowbreak{}a1\_\allowbreak{}round2/\allowbreak{}figures/\allowbreak{}a1r2add\_\allowbreak{}width\_\allowbreak{}T1\_\allowbreak{}qwtd\_\allowbreak{}abs.pdf};
+\item companion panel, the same layout for the per-event median T1 (from saved predictions);
+\item T2 (AUC) panel, for completeness;
+\item \texttt{a1r2add\_\allowbreak{}figure\_\allowbreak{}data.json}, the plotted numbers.
+\end{itemize}
+\item Work split: a subagent (Sonnet) writes the script from this spec; the main session reviews the figure.
+\end{itemize}
+\section{Addendum tech note}
+\begin{itemize}
+\item Files:
+\begin{itemize}
+\item source: \texttt{R/\allowbreak{}docs/\allowbreak{}technote\_\allowbreak{}a1\_\allowbreak{}round2\_\allowbreak{}addendum.md};
+\item build directory: \texttt{R/\allowbreak{}docs/\allowbreak{}technote\_\allowbreak{}a1\_\allowbreak{}round2\_\allowbreak{}addendum-tex/\allowbreak{}}, using a copy of \texttt{md2tex.py};
+\item compile with \texttt{W/\allowbreak{}tools/\allowbreak{}tectonic/\allowbreak{}tectonic -X compile};
+\item output: \texttt{R/\allowbreak{}docs/\allowbreak{}technote\_\allowbreak{}a1\_\allowbreak{}round2\_\allowbreak{}addendum.pdf}.
+\end{itemize}
+\item Contents, about 2 pages:
+\begin{enumerate}
+\item Reviewer request, and a pointer to Figure 1 of the round-2 note.
+\item Definition of C (§2, items 2--3), with its training command and run paths.
+\item Table: T1 charge-weighted, T1 per-event median and T2 for nominal and $\Delta$ \texttt{w\_\allowbreak{}meas3d}, three models, mean $\pm$ seed SD, with per-seed bootstrap CIs in a short appendix.
+\item The new figure, plus the per-event-median companion.
+\item Reading. This states the observed result; nothing is assumed in advance. The question is whether C's width sensitivity tracks C + XF (the charge-only encoder is robust, so the CL loss comes from light-in-encoder pretraining) or CL. Also state C's nominal T1 compared with C + XF, which measures what late light adds.
+\end{enumerate}
+\item Work split: a subagent (Sonnet) drafts the Markdown from \texttt{summary.md} and this plan, and builds the PDF. The main session checks every number against \texttt{metrics.json}.
+\end{itemize}
+\section{Execution order}
+\begin{enumerate}
+\item Write \texttt{a1r2add.pbs} and the task list; review; submit. This is the only step that uses compute (about 1 node-hour).
+\item When the job finishes: check acceptance (§3.1, §3.2) and the summary.
+\item Figure script (§4).
+\item Addendum note and PDF (§5).
+\item Commit the scripts, the plan and the addendum note (.md, .tex, .pdf). The run outputs stay in W.
+\end{enumerate}
+\section{Out of scope}
+\begin{itemize}
+\item Other width variants (\texttt{w\_\allowbreak{}meas}, \texttt{w\_\allowbreak{}meas3d\_\allowbreak{}Y}, \texttt{w\_\allowbreak{}meas3d\_\allowbreak{}UV}, \texttt{w\_\allowbreak{}diff*}) for C.
+\item Light-variant tests for C, which have no meaning for a model without light.
+\item More seeds, other label fractions, and PANDA.
+\end{itemize}
+\section{Open points}
+\begin{itemize}
+\item \textbf{C's task set.} Planned: \texttt{hit,evt\_\allowbreak{}nu,flavor,energy}, which drops T5 because it uses light as a target. The alternative is \texttt{hit,evt\_\allowbreak{}nu} only. That is closer to ``only the tasks in the figure'', but further from the CL / C + XF training mix.
+\item \textbf{Checkpoint selection.} C uses the same \texttt{best.pt} rule as s3 (validation over all its tasks). Confirm that this matches how the CL and C + XF checkpoints were chosen.
+\end{itemize}
+\end{document}
