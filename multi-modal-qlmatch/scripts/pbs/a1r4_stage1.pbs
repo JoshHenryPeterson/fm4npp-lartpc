@@ -1,0 +1,31 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N a1r4_s1
+#PBS -q preemptable
+#PBS -l select=2:system=polaris
+#PBS -l walltime=01:30:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r y
+# A1 round 4, stage 1: the 6 eval_perturb jobs (Parts 1 and 2; + EXTRA_R3 round-3 runs) on 2 nodes x 4 GPUs via run_queue.sh, and the
+# Part-3 BDT dump (a1r4_bdt_dump.py, CPU) in the background on the head node. run_queue skips tasks with metrics.json and reclaims stale
+# locks, so retries / preemption requeues continue where they stopped.
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-a1r4/multi-modal-qlmatch}
+source $QLFM_ROOT/scripts/a1r4_common.sh
+cd $QLFM_ROOT
+export JOB_T0=$(/bin/date +%s)
+status 1 "job started ($PBS_JOBID) retry=$RETRY"
+assert_root 1 || exit 1
+[ -f $A1R4/WORKERS ] && export WORKERS=$(cat $A1R4/WORKERS)
+make_eval_tasks
+status 1 "$(wc -l < $A1R4/tasks/eval.txt) eval tasks queued ($(n_eval_done)/$(n_eval_expected) already done), workers=$WORKERS"
+if dump_done; then status 1 "BDT dump already done"; DP=""; else
+  ( cd $QLFM_ROOT; $PY scripts/a1r4_bdt_dump.py --out $A1R4/bdt --samples $BDT_SAMPLES --workers 6 ) > $A1R4/logs/s1_dump_${PBS_JOBID%%.*}.log 2>&1 &
+  DP=$!; status 1 "BDT dump started (pid $DP)"
+fi
+watch_tasks 1 $A1R4/tasks/eval.txt & W=$!
+run_tasks $A1R4/tasks/eval.txt 3
+kill $W 2>/dev/null
+if [ -n "$DP" ]; then wait $DP; status 1 "BDT dump exited rc=$? (done: $(dump_done && echo yes || echo no))"; fi
+status 1 "eval metrics.json: $(n_eval_done)/$(n_eval_expected)"
+chain_forward 1

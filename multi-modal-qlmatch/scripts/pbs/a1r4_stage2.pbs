@@ -1,0 +1,43 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N a1r4_s2
+#PBS -q preemptable
+#PBS -l select=1:system=polaris
+#PBS -l walltime=01:30:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r y
+# A1 round 4, stage 2 (CPU): per-run npz T1 statistics (6 in parallel), the BDTs (wcnu + cosmic control), full gate 2/3 checks,
+# part1/part2 summaries, figures, then COMPLETE.
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-a1r4/multi-modal-qlmatch}
+source $QLFM_ROOT/scripts/a1r4_common.sh
+cd $QLFM_ROOT
+export JOB_T0=$(/bin/date +%s)
+status 2 "job started ($PBS_JOBID) retry=$RETRY"
+assert_root 2 || exit 1
+JID=${PBS_JOBID%%.*}
+mkdir -p $A1R4/logs $A1R4/part1 $A1R4/part2 $A1R4/figures
+# per-run T1 npz statistics in parallel (cached in eval/<run>/t1_npz.json)
+( eval_runs | while read -r name run; do echo $name; done | xargs -P 6 -I{} $PY scripts/a1r4_summary.py --a1r4 $A1R4 --npz-run $A1R4/eval/{} ) > $A1R4/logs/s2_npz_$JID.log 2>&1 &
+NP=$!
+# BDTs (CPU)
+export OMP_NUM_THREADS=16 OPENBLAS_NUM_THREADS=16
+$PY scripts/a1r4_bdt.py --dump $A1R4/bdt --selection all --seeds $BDT_SEEDS $( [ $BDT_SEEDS = 1 ] && echo --auto-seeds ) > $A1R4/logs/s2_bdt_$JID.log 2>&1
+status 2 "BDTs exited rc=$? (wcnu DONE: $([ -f $A1R4/bdt/wcnu/DONE ] && echo yes || echo no), cosmic DONE: $([ -f $A1R4/bdt/cosmic/DONE ] && echo yes || echo no))"
+wait $NP
+$PY scripts/a1r4_summary.py --a1r4 $A1R4 --part all --check-full > $A1R4/logs/s2_summary_$JID.log 2>&1
+rc=$?
+if [ $rc -ne 0 ]; then
+  if grep -q "FULL CHECKS FAILED" $A1R4/part1/gate_full.txt 2>/dev/null; then
+    status 2 "WARNING: full gate 2/3 mismatch vs a1r2/full / a1l1/full (see part1/gate_full.txt); summaries still written"
+  else
+    status 2 "WARNING: summary reported missing inputs (rc=$rc, see logs/s2_summary_$JID.log)"
+  fi
+fi
+$PY scripts/a1_round4_figures.py $A1R4 > $A1R4/logs/s2_figures_$JID.log 2>&1 || status 2 "WARNING: figures failed (see logs/s2_figures_$JID.log)"
+if [ -f $A1R4/part1/summary.md ] && [ -f $A1R4/part2/summary.md ] && [ -f $A1R4/bdt/wcnu/summary.md ] && [ -f $A1R4/bdt/cosmic/summary.md ] \
+   && [ $(ls $A1R4/figures/*.pdf 2>/dev/null | wc -l) -ge 6 ]; then
+  echo "$(/bin/date +%F_%T) job $PBS_JOBID" > $A1R4/COMPLETE
+  status 2 "COMPLETE (A1R4=$A1R4: part1/summary.md part2/summary.md bdt/*/summary.md figures/)"
+fi
+chain_forward 2
