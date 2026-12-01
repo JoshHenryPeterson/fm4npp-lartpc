@@ -1,0 +1,64 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N a1r2add
+#PBS -q debug
+#PBS -l select=1:system=polaris
+#PBS -l walltime=01:00:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r n
+# A1 round-2 addendum (model C). Two chained jobs (see scripts/a1r2add_submit.sh), same script, STAGE=train|eval:
+#   train: 3 fine-tunes in parallel on 3 GPUs (resumable; skipped when metrics.json exists)
+#   eval : acceptance 3.1 -> smoke eval s0 + acceptance 3.2 -> 3 full evals -> summary -> figures -> note + PDF
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-a1r2add/multi-modal-qlmatch}
+STAGE=${STAGE:-train}
+source $QLFM_ROOT/scripts/a1r2add_common.sh
+export JOB_T0=$(/bin/date +%s)
+make_tasks
+status "[$STAGE] job started ($PBS_JOBID) QLFM_ROOT=$QLFM_ROOT"
+RUNS=""; for s in 0 1 2; do RUNS="$RUNS $A1R2/s3/mt/qlfm_M_C/finetune/f0.01_s$s"; done
+fail() { status "FAIL [$STAGE]: $*"; exit 1; }
+if [ "$STAGE" = train ]; then
+  watch_tasks $A1R2/tasks/train.txt & W=$!
+  run_tasks $A1R2/tasks/train.txt 2
+  kill $W 2>/dev/null
+  n=$(ls $A1R2/s3/mt/qlfm_M_C/finetune/*/metrics.json 2>/dev/null | wc -l)
+  [ $n -eq 3 ] || fail "train: only $n/3 fine-tunes finished (see run.log in each run dir; rerun scripts/a1r2add_submit.sh to resume)"
+  status "train done: 3/3 fine-tunes"
+  exit 0
+fi
+# ---- eval stage
+n=$(ls $A1R2/s3/mt/qlfm_M_C/finetune/*/metrics.json 2>/dev/null | wc -l)
+[ $n -eq 3 ] || fail "eval: only $n/3 fine-tunes present; rerun scripts/a1r2add_submit.sh (resumes training)"
+if [ ! -f $A1R2/checks_train.PASSED ]; then
+  $PY $QLFM_ROOT/scripts/a1r2add_check.py train $RUNS > $A1R2/logs/check_train.log 2>&1; rc=$?; cat $A1R2/logs/check_train.log
+  [ $rc -eq 0 ] || fail "acceptance 3.1 (see logs/check_train.log)"
+  touch $A1R2/checks_train.PASSED; status "acceptance 3.1 passed"
+fi
+if [ ! -f $A1R2/smoke/PASSED ]; then
+  status "smoke eval started"
+  run_tasks $A1R2/tasks/smoke.txt 30
+  $PY $QLFM_ROOT/tests/test_a1r2.py > $A1R2/logs/smoke_unit.log 2>&1 || fail "unit tests (logs/smoke_unit.log)"
+  $PY $QLFM_ROOT/scripts/a1r2add_check.py smoke $A1R2/smoke/s3_mt_qlfm_M_C_finetune_f0.01_s0 $A1R2/s3/mt/qlfm_M_C/finetune/f0.01_s0 > $A1R2/logs/check_smoke.log 2>&1
+  rc=$?; cat $A1R2/logs/check_smoke.log
+  [ $rc -eq 0 ] || fail "acceptance 3.2 smoke (see logs/check_smoke.log)"
+  touch $A1R2/smoke/PASSED; status "smoke passed"
+fi
+status "full eval started"
+watch_tasks $A1R2/tasks/full.txt & W=$!
+run_tasks $A1R2/tasks/full.txt 12
+kill $W 2>/dev/null
+n=$(ls $A1R2/full/*/metrics.json 2>/dev/null | wc -l)
+[ $n -eq 3 ] || fail "full eval: only $n/3 finished"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+$VPY $QLFM_ROOT/scripts/a1r2add_summarize.py > $A1R2/logs/summarize.log 2>&1 || fail "summary (logs/summarize.log)"
+status "summary done: $A1R2/full/summary.md"
+$VPY $QLFM_ROOT/scripts/a1r2add_figure.py > $A1R2/logs/figure.log 2>&1 || fail "figures/cross-check (logs/figure.log)"
+status "figures done: $QLFM_WORK/a1_round2/figures/a1r2add_*.pdf"
+$VPY $QLFM_ROOT/scripts/a1r2add_note.py > $A1R2/logs/note.log 2>&1
+rc=$?
+if [ -f $QLFM_ROOT/docs/technote_a1_round2_addendum.md ] && [ $rc -ne 0 ]; then
+  status "COMPLETE (results done; note md written; PDF build pending: run scripts/a1r2add_note.py --pdf-only on a login node)"; exit 0
+fi
+[ $rc -eq 0 ] || fail "note (logs/note.log)"
+status "COMPLETE: summary $A1R2/full/summary.md; figures; note $QLFM_ROOT/docs/technote_a1_round2_addendum.{md,pdf}"
