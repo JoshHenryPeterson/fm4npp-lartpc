@@ -110,7 +110,9 @@ def test_zero_init(device="cpu"):
         for k in ("cnn", "hybrid"):
             assert torch.allclose(outs[k], outs["mlp"], atol=1e-6), k
         return "ran"
-    except AssertionError:
+    except AssertionError as e:
+        if device == "cpu" and "only support cuda" in str(e):   # spconv has no CPU path; the GPU run checks this
+            return f"SKIPPED (spconv CPU: {str(e)[:80]})"
         raise
     except Exception as e:  # spconv on CPU may be unavailable; the GPU smoke repeats this
         return f"SKIPPED ({type(e).__name__}: {str(e)[:120]})"
@@ -119,4 +121,5 @@ def test_zero_init(device="cpu"):
 if __name__ == "__main__":
     test_painting(); print("painting ok")
     test_leak_fix(); print("leak fix ok")
-    print("zero-init (CPU spconv):", test_zero_init())
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"zero-init ({dev}):", test_zero_init(dev))
