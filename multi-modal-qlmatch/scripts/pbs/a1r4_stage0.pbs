@@ -1,0 +1,43 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N a1r4_s0
+#PBS -q preemptable
+#PBS -l select=1:system=polaris
+#PBS -l walltime=01:00:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r y
+# A1 round 4, stage 0 (plan sec. 4): gates 1-6 on one node: tests, smoke evals (width reproduction vs round 2, light PE-ratio
+# definitions, angle diagnostics, slowdown), 20-event BDT dump smoke, compute-node qsub test. GATE_OK -> chain-forward: qsub stage 1.
+# Submit via scripts/a1r4_submit.sh (it overrides queue/nodes/walltime/account on the qsub command line and passes QLFM_ROOT with -v).
+# QLFM_ROOT defaults to the a1r4 WORKTREE (not the main checkout); a1r4_common.sh derives it from its own location and
+# assert_root refuses to run on any other branch.
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-a1r4/multi-modal-qlmatch}
+source $QLFM_ROOT/scripts/a1r4_common.sh
+cd $QLFM_ROOT
+export JOB_T0=$(/bin/date +%s)
+status 0 "job started ($PBS_JOBID) queue=$(stage_queue 0) wall=$(wall_secs) s"
+assert_root 0 || { echo "FATAL: wrong QLFM_ROOT" > $A1R4/GATE_FAIL; exit 1; }
+if [ -f $A1R4/GATE_OK ]; then
+  status 0 "GATE_OK already present; skipping gates"
+else
+  rm -f $A1R4/GATE_FAIL
+  mkdir -p $A1R4/smoke $A1R4/logs $A1R4/tasks
+  s0_main > $A1R4/logs/s0_main.log 2>&1
+  S0RC=$?
+  [ $S0RC -ne 0 ] && [ ! -f $A1R4/smoke/A_FAIL ] && echo "s0_main exited rc=$S0RC (see logs/s0_main.log)" > $A1R4/smoke/A_FAIL
+  if [ -f $A1R4/smoke/A_FAIL ] || ! [ -f $A1R4/smoke/tests_ok ]; then
+    { cat $A1R4/smoke/A_FAIL 2>/dev/null || echo "gate failed (see logs/s0_main.log)"; } > $A1R4/GATE_FAIL
+    status 0 "GATE_FAIL: $(cat $A1R4/GATE_FAIL)"
+    exit 1
+  fi
+  { echo "$(/bin/date +%F_%T) job $PBS_JOBID root=$QLFM_ROOT head=$(git -C $QLFM_ROOT rev-parse HEAD)"
+    [ -f $A1R4/smoke/qsub_no ] && echo "qsub_compute=no"; } > $A1R4/GATE_OK
+  status 0 "GATE_OK"
+fi
+if grep -q "qsub_compute=no" $A1R4/GATE_OK 2>/dev/null && [ $CHAIN_MODE != 1 ]; then
+  status 0 "stage0 OK but compute-node qsub unavailable: run \`bash $QLFM_ROOT/scripts/a1r4_submit.sh --resume --chain\` from a login node"
+  exit 0
+fi
+if [ $CHAIN_MODE = 1 ]; then status 0 "chain mode: later stages already queued by a1r4_submit.sh"; exit 0; fi
+submit_stage 1 0 > /dev/null || { status 0 "FAILED: cannot submit stage 1 (a1r4_submit.sh --resume)"; exit 4; }

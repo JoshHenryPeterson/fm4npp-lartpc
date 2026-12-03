@@ -53,7 +53,10 @@ F_MEAS_3D = {2: [1.000, 0.967, 0.941, 0.926, 0.915, 0.903],      # Y   (Sunny, p
 F_MEAS_3D_NOVNORM = {2: [1.000, 0.967, 0.941, 0.926, 0.915, 0.903],   # Y (= F_MEAS_3D)
                      1: [0.900, 0.882, 0.859, 0.844, 0.848, 0.847],   # V, not renormalised at the anode (round 3)
                      0: [1.000, 0.960, 0.922, 0.907, 0.892, 0.880]}   # U (= F_MEAS_3D)
-TABLES = {"meas": F_MEAS_2D, "meas3d": F_MEAS_3D, "meas3d_noVnorm": F_MEAS_3D_NOVNORM}
+F_MEAS_3D_V2 = {2: [1.000, 0.961, 0.931, 0.917, 0.906, 0.907],   # Y  (round 4: bug-fixed F_MEAS_3D; Y not monotonic)
+                1: [1.000, 0.982, 0.954, 0.938, 0.943, 0.938],   # V
+                0: [1.000, 0.957, 0.926, 0.909, 0.887, 0.885]}   # U
+TABLES = {"meas": F_MEAS_2D, "meas3d": F_MEAS_3D, "meas3d_noVnorm": F_MEAS_3D_NOVNORM, "meas3dv2": F_MEAS_3D_V2}
 US_PER_TICK, V_DRIFT_CM_US, MAX_DRIFT_CM = 0.5, 0.1098, 256.35
 V_DRIFT_DATA_CM_US = 0.1076                                      # drift velocity measured in data (round 2, diff_vd)
 D_DATA, D_SIM, S0_US2 = 3.74e-6, 6.40e-6, 1.9                    # cm2/us, cm2/us, us2
@@ -80,19 +83,32 @@ VARIANTS = {"nominal": (None, 0.0, ()), "w_meas": ("meas", 0.0, ()), "w_diff": (
             "w_meas3d_noVnorm_V": ("meas3d_noVnorm@1", 0.0, ()),
             "d_real": ("meas3d", 0.0, ("scale80", "slow", "tail")),
             "d_real_noVnorm": ("meas3d_noVnorm", 0.0, ("scale80", "slow", "tail"))}
+# A1 check round 4: bug-fixed F_MEAS_3D (meas3dv2) and slow-light factors (slow_v2); the old tables above are kept for
+# reproduction. Angle- and drift-dependent width correction: qlfm.angle_corr (kinds angle, angle_L, "@planes" as for tables).
+VARIANTS.update({
+    "w_meas3dv2": ("meas3dv2", 0.0, ()), "w_meas3dv2_Y": ("meas3dv2@2", 0.0, ()), "w_meas3dv2_UV": ("meas3dv2@0,1", 0.0, ()),
+    "w_angle": ("angle", 0.0, ()), "w_angle_L": ("angle_L", 0.0, ()), "w_angle_Y": ("angle@2", 0.0, ()),
+    "w_angle_UV": ("angle@0,1", 0.0, ()),
+    "l_slow_v2": (None, 0.0, ("slow_v2",)), "l_comb80_v2": (None, 0.0, ("scale80", "slow_v2", "tail")),
+    "l_comb82_v2": (None, 0.0, ("scale82", "slow_v2", "tail")),
+    "d_real_v2": ("meas3dv2", 0.0, ("scale80", "slow_v2", "tail"))})     # not run in round 4
+ROUND4_VARIANTS = ["w_meas3dv2", "w_meas3dv2_Y", "w_meas3dv2_UV", "w_angle", "w_angle_L", "w_angle_Y", "w_angle_UV",
+                   "l_slow_v2", "l_comb80_v2", "l_comb82_v2", "d_real_v2"]
 DOMAINS = {"sim": "nominal", "real": "d_real", "real_noVnorm": "d_real_noVnorm"}   # train/pretrain/eval --domain
 ROUND3_VARIANTS = ["w_meas3d_noVnorm", "w_meas3d_V", "w_meas3d_noVnorm_V", "d_real", "d_real_noVnorm"]
-LIGHT_VARIANTS = [v for v, x in VARIANTS.items() if x[2] and x[0] is None and not x[1]]   # pure-light (round 1); d_* are composite
-WIDTH_VARIANTS = [v for v, x in VARIANTS.items() if not x[2] and v not in ROUND3_VARIANTS + ["w_sbnd"]]   # --variants all (round-1/2)
+LIGHT_VARIANTS = [v for v, x in VARIANTS.items() if x[2] and x[0] is None and not x[1] and v not in ROUND4_VARIANTS]   # pure-light (round 1); d_* are composite
+WIDTH_VARIANTS = [v for v, x in VARIANTS.items() if not x[2] and v not in ROUND3_VARIANTS + ROUND4_VARIANTS + ["w_sbnd"]]   # --variants all (round-1/2)
 # T5 target variants: the same components applied to the light target of has_flash events (no l_prompt counterpart)
 T5_TARGETS = {"t_scale80": ("scale80",), "t_scale82": ("scale82",), "t_slow": ("slow",), "t_tail": ("tail",),
-              "t_comb80": ("scale80", "slow", "tail"), "t_comb82": ("scale82", "slow", "tail")}
+              "t_comb80": ("scale80", "slow", "tail"), "t_comb82": ("scale82", "slow", "tail"),
+              "t_slow_v2": ("slow_v2",), "t_comb80_v2": ("scale80", "slow_v2", "tail")}
 # light constants (us, PE); dt = t - t_b
 TB_WIN = (3.4, 5.6); TB_BIN = 0.1
 PB_WIN = (-0.25, 0.5); PB_BRIGHT = 600.0
 SCALE_WIN = (-0.25, 3.0)
 SLOW_EDGES = [0.5, 1.0, 1.5, 2.0, 3.0]
 SLOW_DIM = [0.83, 0.65, 0.61, 0.64]; SLOW_BRIGHT = [0.82, 0.63, 0.48, 0.45]
+SLOW_DIM_V2 = [0.95, 0.61, 0.59, 0.64]; SLOW_BRIGHT_V2 = [0.99, 0.56, 0.42, 0.46]   # round 4, beam-quiet flashes
 TAIL_DT, TAIL_F = 8.0, 0.37
 PROMPT_DT = 0.5
 SCALES = {"scale80": 0.80, "scale82": 0.82}
@@ -167,6 +183,9 @@ def light_factor_dt(dt, pb, kinds):
         elif k == "slow":
             for lo, hi, fd, fb in zip(SLOW_EDGES[:-1], SLOW_EDGES[1:], SLOW_DIM, SLOW_BRIGHT):
                 f = f * torch.where((dt >= lo) & (dt < hi), torch.where(bright, fb, fd), 1.0)
+        elif k == "slow_v2":
+            for lo, hi, fd, fb in zip(SLOW_EDGES[:-1], SLOW_EDGES[1:], SLOW_DIM_V2, SLOW_BRIGHT_V2):
+                f = f * torch.where((dt >= lo) & (dt < hi), torch.where(bright, fb, fd), 1.0)
         elif k == "tail":
             f = f * torch.where((dt >= TAIL_DT) & bright, TAIL_F, 1.0)
         elif k == "prompt":
@@ -207,6 +226,10 @@ def pe_win_native(b):
     return torch.zeros(b["n_events"], device=t.device).index_add_(0, ev[m], pe[m])
 
 
+def needs_slopes(variants):
+    return any((VARIANTS[v][0] or "").startswith("angle") for v in variants if v in VARIANTS)
+
+
 def perturb(b, variant, sim_edep):
     width, eps, light = VARIANTS[variant]
     if light:                                   # before the early return; all ophits (sim ophits cannot be identified)
@@ -218,6 +241,14 @@ def perturb(b, variant, sim_edep):
     sim = b["hit_nu_edep"] > sim_edep
     if width == "const":
         b["hit_rms"] = torch.full_like(b["hit_rms"], WIDTH_CONST)
+    elif width is not None and width.startswith("angle"):
+        if "hit_slope" not in b:
+            raise KeyError("angle width variants need EventDataset(slopes=True) (batch has no hit_slope)")
+        from qlfm.angle_corr import angle_rms
+        base, _, sub = width.partition("@")
+        new = angle_rms(b["hit_rms"], b["hit_plane"], b["hit_time"], b["hit_slope"], "L" if base == "angle_L" else "full",
+                        {int(x) for x in sub.split(",")} if sub else None)
+        b["hit_rms"] = torch.where(sim, new, b["hit_rms"])
     elif width is not None:
         f = width_factor(b["hit_plane"], b["hit_time"], width.removesuffix("_all"))
         b["hit_rms"] = b["hit_rms"] * f if width.endswith("_all") else torch.where(sim, b["hit_rms"] * f, b["hit_rms"])
@@ -237,6 +268,7 @@ class Perturbed(nn.Module):
         self.t5_targets = list(t5_targets)
         self.info = {k: [] for k in ("gidx", "tb", "pb", "has", "pe_win")}
         self.tgt = {k: [] for k in ["nominal"] + self.t5_targets}
+        self.ang = None                          # round 4: angle-correction diagnostics (nominal pass, simulated-nu hits)
         self.pe_diag = {}                        # light variant -> [2, 2, 4] summed PE (dim/bright, before/after, dt window)
 
     def forward(self, b):
@@ -246,6 +278,8 @@ class Perturbed(nn.Module):
             e = b["hit_nu_edep"]
             self.count += [e.numel(), int((e > self.sim_edep).sum()), int(((e > self.sim_edep) & (e <= HIT_NU_EDEP_MEV)).sum())]
             self._collect(b, flash)
+            if "hit_slope" in b:
+                self._collect_angle(b)
         elif light:
             f = light_factor(b, light, flash)
             self.pe_diag[self.variant] = self.pe_diag.get(self.variant, 0) + pe_window_sums(b, flash, f)
@@ -263,6 +297,53 @@ class Perturbed(nn.Module):
                 b2 = dict(b)
                 b2["oph_pe"] = b["oph_pe"] * light_factor(b, T5_TARGETS[name], flash)
                 self.tgt[name].append(light_target(b2).float().cpu())
+
+    @torch.no_grad()
+    def _collect_angle(self, b):
+        """Per (plane, drift bin, slope class [|s|<0.5, 0.5-2, >2, undefined]) sums of rms_new/rms of the full angle
+        correction, counts, floor (rms_new = rms/2) and broadened (excess < 0) counts, plus the s values (finite)."""
+        from qlfm import angle_corr as A
+        sim = b["hit_nu_edep"] > self.sim_edep
+        pl, tk, s, nb, rms = (b[k][sim] for k in ("hit_plane", "hit_time", "hit_slope", "hit_nnb", "hit_rms"))
+        fin = torch.isfinite(rms) & (rms > 0)
+        pl, tk, s, nb, rms = pl[fin], tk[fin], s[fin], nb[fin], rms[fin].float()
+        ex = A.excess_ticks2(pl, tk, s, "full")
+        fac = A.angle_rms(rms, pl, tk, s, "full") / rms
+        edges = torch.tensor([(a + c) / 2 for a, c in zip(D_C[:-1], D_C[1:])], device=tk.device)       # D_C are drifts d = tick - 830
+        db = torch.bucketize((tk - ANODE_TICK).clamp(min=0), edges)
+        sa = s.abs()
+        sc = torch.where(torch.isnan(s), 3, torch.where(sa < 0.5, 0, torch.where(sa <= 2, 1, 2)))
+        idx = (pl.long() * 6 + db) * 4 + sc
+        bc = lambda w=None: torch.bincount(idx, weights=w, minlength=72).double().cpu().numpy()
+        floor, broad = ex > 0.75 * rms ** 2, ex < 0
+        upd = dict(n=bc(), fsum=bc(fac.double()), floor=bc(floor.double()), broad=bc(broad.double()),
+                   nnb_lt5=np.array([int((nb < A.MIN_NB).sum())]))
+        if self.ang is None:
+            self.ang = {k: 0 for k in upd}
+            self.ang_s = []
+        for k, v in upd.items():
+            self.ang[k] = self.ang[k] + v
+        self.ang_s.append(s[torch.isfinite(s)].cpu().numpy())
+
+    def angle_summary(self):
+        if self.ang is None:
+            return None
+        a = {k: np.asarray(v) for k, v in self.ang.items()}
+        n = a["n"].sum()
+        sv = np.concatenate(self.ang_s) if self.ang_s else np.zeros(0)
+        shp = (3, 6, 4)
+        mean = np.where(a["n"] > 0, a["fsum"] / np.maximum(a["n"], 1), np.nan).reshape(shp)
+        cnt, fs = a["n"].reshape(shp), a["fsum"].reshape(shp)
+        ql = [0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99]
+        return dict(n_nu_hits=int(n), frac_nnb_lt5=float(a["nnb_lt5"][0] / max(n, 1)), frac_floor=float(a["floor"].sum() / max(n, 1)),
+                    frac_broadened=float(a["broad"].sum() / max(n, 1)), frac_s_cap=float((sv >= 50.0).mean()) if len(sv) else None,
+                    s_quantiles=dict(zip(map(str, ql), np.quantile(sv, ql).tolist())) if len(sv) else None,
+                    s_hist=np.histogram(np.clip(sv, 0, 50), bins=50, range=(0, 50))[0].tolist() if len(sv) else None,
+                    drift_bin_centres=D_C, slope_classes=["<0.5", "0.5-2", ">2", "undefined"],
+                    mean_factor=np.where(np.isnan(mean), None, mean).tolist(), n_hits=cnt.tolist(),
+                    mean_factor_all_classes=(fs.sum(2) / np.maximum(cnt.sum(2), 1)).tolist(),
+                    n_hits_all_classes=cnt.sum(2).tolist(), frac_floor_by_plane=(a["floor"].reshape(shp).sum((1, 2)) / np.maximum(cnt.sum((1, 2)), 1)).tolist(),
+                    frac_broadened_by_plane=(a["broad"].reshape(shp).sum((1, 2)) / np.maximum(cnt.sum((1, 2)), 1)).tolist())
 
     def event_info(self):
         """Native per-event info over all loaded events, sorted by gidx: dict of numpy arrays."""
@@ -593,6 +674,8 @@ def main(argv=None):
                          "to P_b < 20 PE if that has fewer than %d events in the T5 test subset" % T5_MIN_DARK)
     ap.add_argument("--absolute-domain", action="store_true",
                     help="ignore the model's training width/domain: variants are absolute input domains (nominal = sim)")
+    ap.add_argument("--max-events", type=int, default=None,
+                    help="smoke tests: use only the first N events (sorted gidx) of the test sets")
     ap.add_argument("--time-limit", type=float, default=None, help="accepted for run_queue.sh; unused")
     args = ap.parse_args(argv)
     t0 = time.time()
@@ -618,14 +701,18 @@ def main(argv=None):
     corpus, lab, te = test_sets(a, ns, multitask, tasks)
     lab_np = {t: (lab[t][0], lab[t][1]) for t in tasks}
     union = np.unique(np.concatenate([te[t] for t in tasks]))
-    loader = torch.utils.data.DataLoader(EventDataset(corpus, union, truth=True), batch_size=args.bs, shuffle=False,
+    if args.max_events:
+        union = union[:args.max_events]
+        te = {t: te[t][np.isin(te[t], union)] for t in tasks}
+    loader = torch.utils.data.DataLoader(EventDataset(corpus, union, truth=True, slopes=needs_slopes(variants)), batch_size=args.bs, shuffle=False,
                                          collate_fn=collate, num_workers=args.workers, pin_memory=True)
     wrapped = Perturbed(model, args.sim_edep, t5_targets)
 
     stored = {t: (a["test"][t] if multitask else a["test"]) for t in tasks}
     res = {t: {} for t in tasks}
-    sim_share = None
+    sim_share, timing = None, {}
     for v in variants:
+        tv = time.time()
         wrapped.variant = v
         torch.manual_seed(0)           # identical random token caps in every variant -> paired comparison
         if multitask:
@@ -649,6 +736,7 @@ def main(argv=None):
         if v in save_set and multitask and "hit" in tasks:
             save_preds(os.path.join(out_dir, f"preds_{v}.npz"), {**r["hit"], **hit_extra})
         m = {t: metrics_for(t, r[t])["score"] for t in tasks}
+        timing[v] = time.time() - tv
         print(json.dumps({"variant": v, **m, "min": round((time.time() - t0) / 60, 1)}), flush=True)
         if v == "nominal":
             for t in tasks:
@@ -708,7 +796,7 @@ def main(argv=None):
                tasks=tasks, variants=variants, sim_edep=args.sim_edep, n_boot=args.n_boot,
                stored={t: stored[t]["score"] for t in tasks}, results=summary, sim_share=sim_share,
                model_domain=getattr(model, "domain", None), model_width=getattr(model, "width", None),
-               light_diag=light_diag, t5=t5, minutes=(time.time() - t0) / 60)
+               light_diag=light_diag, t5=t5, angle_diag=wrapped.angle_summary(), timing_s=timing, workers=args.workers, minutes=(time.time() - t0) / 60)
     json.dump(out, open(out_path + ".tmp", "w"), indent=1)
     os.replace(out_path + ".tmp", out_path)
     if t5:

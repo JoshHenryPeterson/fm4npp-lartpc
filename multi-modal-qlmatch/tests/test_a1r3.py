@@ -91,7 +91,7 @@ def test_variant_registry():
     assert "w_meas3d" in E.WIDTH_VARIANTS and "d_real" not in E.LIGHT_VARIANTS and "d_real_noVnorm" not in E.LIGHT_VARIANTS
     assert E.LIGHT_VARIANTS == ["l_scale80", "l_scale82", "l_slow", "l_tail", "l_comb80", "l_comb82", "l_prompt"]
     b = make_batch()
-    assert all(E.perturb(b, v, 0.0) is not None for v in E.VARIANTS)
+    assert all(E.perturb(b, v, 0.0) is not None for v in E.VARIANTS if not E.needs_slopes([v]))   # round 4: angle variants need hit_slope
 
 
 def test_d_real_perturb():

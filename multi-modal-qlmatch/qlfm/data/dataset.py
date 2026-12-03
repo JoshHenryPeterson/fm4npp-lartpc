@@ -86,7 +86,8 @@ class Corpus:
 class EventDataset(torch.utils.data.Dataset):
     """Returns raw hits/ophits for one event (+ truth columns if `truth`)."""
 
-    def __init__(self, corpus: Corpus, indices, truth=False, ev_keys=(), wc_labels=False, blob_labels=False):
+    def __init__(self, corpus: Corpus, indices, truth=False, ev_keys=(), wc_labels=False, blob_labels=False,
+                 slopes=False):
         self.c = corpus
         self.blob_cols = BLOB_COLS + (BLOB_LABEL_COLS if blob_labels else ())
         self.idx = np.asarray(indices, dtype=np.int64)
@@ -97,6 +98,7 @@ class EventDataset(torch.utils.data.Dataset):
         # SBND (#14): wc_labels = a hit column name, "pnd_nu" (WC nu-candidate footprint) or "pnd_nu_ct0"
         # (candidates passing the PR cosmic tagger), used as the T1 target
         self.wc_labels = wc_labels
+        self.slopes = slopes      # A1 round 4: add hit_slope / hit_nnb (angle_corr.hit_slopes) for the truth nu hits
 
     def __len__(self):
         return len(self.idx)
@@ -116,6 +118,11 @@ class EventDataset(torch.utils.data.Dataset):
         elif self.wc_labels:
             gen = bool(sh.ev("wc_generic_nu")[j]) and bool(sh.ev("wc_in_nusel")[j])
             out["hit_nu_edep"] = (np.asarray(sh.hit("wc_main")[h0:h0 + hn]) > 0).astype(np.float16) * float(gen)
+        if self.slopes:                      # local track slope of the simulated-nu hits (neighbours: all hits of the plane)
+            from qlfm.angle_corr import hit_slopes
+            out["hit_slope"], out["hit_nnb"] = hit_slopes(
+                out["hit_wire"], out["hit_time"] / 8.0, out["hit_integral"], out["hit_rms"], out["hit_plane"],
+                np.zeros(hn, np.int64), query=np.asarray(sh.hit("nu_edep")[h0:h0 + hn]) > 0)
         for k in OPH:
             out["oph_" + k] = np.asarray(sh.oph(k)[o0:o0 + on])
         for k in self.ev_keys:
@@ -150,6 +157,9 @@ def collate(items):
     b["hit_time"] = torch.from_numpy(cat("hit_time").astype(np.float32) / 8.0)
     b["hit_q"] = torch.from_numpy(cat("hit_integral").astype(np.float32))
     b["hit_rms"] = torch.from_numpy(cat("hit_rms").astype(np.float32))
+    if "hit_slope" in items[0]:
+        b["hit_slope"] = torch.from_numpy(cat("hit_slope").astype(np.float32))
+        b["hit_nnb"] = torch.from_numpy(cat("hit_nnb").astype(np.int16))
     if "hit_tpc" in items[0]:
         b["hit_tpc"] = torch.from_numpy(cat("hit_tpc").astype(np.int64))
     b["oph_ch"] = torch.from_numpy(cat("oph_ch").astype(np.int64))
