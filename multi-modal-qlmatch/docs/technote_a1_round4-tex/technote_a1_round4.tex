@@ -1,0 +1,1000 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{graphicx,float,caption}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=1pt,topsep=3pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt}
+\title{\textbf{Tech note: A1 data/sim robustness, round 4 (bug-fixed corrections, angle-dependent width, data/corrected-MC BDTs)}}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\vspace{-3em}
+Date: 2026-12-03. Inference only (Parts 1 and 2); Part 3 trains boosted decision trees on CPU. No models were trained.
+
+Plans:
+
+\begin{itemize}
+\item \texttt{docs/\allowbreak{}a1\_\allowbreak{}check\_\allowbreak{}round\_\allowbreak{}4\_\allowbreak{}preplan.md} (requests)
+\item \texttt{docs/\allowbreak{}a1\_\allowbreak{}check\_\allowbreak{}round\_\allowbreak{}4\_\allowbreak{}plan.md} (implementation plan)
+\end{itemize}
+Raw outputs: \texttt{fm4npp-lartpc-work/\allowbreak{}a1r4/\allowbreak{}}
+
+\begin{itemize}
+\item \texttt{part1/\allowbreak{}summary.\{md,json\}}, \texttt{part1/\allowbreak{}gate\_\allowbreak{}full.txt} (Part 1)
+\item \texttt{part2/\allowbreak{}summary.\{md,json\}} (Part 2)
+\item \texttt{bdt/\allowbreak{}\{wcnu,cosmic\}/\allowbreak{}summary.md}, \texttt{metrics.json}, \texttt{bdt/\allowbreak{}hits\_\allowbreak{}*.npz}, \texttt{bdt/\allowbreak{}splits.npz} (Part 3)
+\item \texttt{eval/\allowbreak{}<run>/\allowbreak{}metrics.json} (per-run evaluation outputs), \texttt{figures/\allowbreak{}}, \texttt{STATUS}, \texttt{logs/\allowbreak{}}
+\end{itemize}
+\section*{Summary}
+\textbf{Part 1: bug-fixed corrections (inference only, 6 existing models, 3 seeds each).} $\Delta$ is relative to the nominal pass of the same job; old = round-2 tables rerun in this round, new = bug-fixed tables.
+
+\begin{itemize}
+\item \textbf{The bug-fixed width table is slightly harsher.}
+\begin{itemize}
+\item \textbf{CL:} T1 charge-weighted $\Delta$ $-$0.2877 $\rightarrow$ \textbf{$-$0.3177} (new $-$ old $-$0.0300 $\pm$ 0.0034); T2 (all events) $\Delta$ $-$0.0554 $\rightarrow$ \textbf{$-$0.0640} ($-$0.0086 $\pm$ 0.0012).
+\item \textbf{C + XF:} T1 $\Delta$ $-$0.0375 $\rightarrow$ \textbf{$-$0.0401} ($-$0.0025 $\pm$ 0.0001); T2 $\Delta$ $-$0.0035 $\rightarrow$ \textbf{$-$0.0037} ($-$0.0002 $\pm$ 0.0000).
+\end{itemize}
+\item \textbf{The change comes from the collection plane.} CL with Y only: $\Delta$ T1 $-$0.1680 $\rightarrow$ \textbf{$-$0.1909} (new $-$ old $-$0.0229 $\pm$ 0.0024); with U and V only: $-$0.0799 $\rightarrow$ $-$0.0794 (+0.0005). In the table, the Y factors fall by 0.006 to 0.010 in drift bins 1 to 4 and rise by 0.004 in bin 5; V changes by at most 0.003 and U by at most 0.005.
+\item \textbf{The bug-fixed slow-light factors change nothing that is visible.} \texttt{l\_\allowbreak{}comb80} T1 $\Delta$: CL $-$0.0010 $\rightarrow$ $-$0.0010; C + XF $-$0.0099 $\rightarrow$ \textbf{$-$0.0097} (+0.0002 $\pm$ 0.0000). T2 $\Delta$ changes by 0.0001 or less (all and bright events). \texttt{l\_\allowbreak{}tail} was not rerun (its factor 0.37 is unchanged).
+\item \textbf{Reproduction.} All 60 comparisons of nominal, old \texttt{w\_\allowbreak{}meas3d}, old \texttt{l\_\allowbreak{}slow} and old \texttt{l\_\allowbreak{}comb80} against \texttt{a1r2/\allowbreak{}full} and \texttt{a1l1/\allowbreak{}full} agree to $\leq$ 0.00007 (tolerances 0.002 in T1, 0.001 in T2).
+\end{itemize}
+\textbf{Part 2: angle- and drift-dependent width correction \texttt{w\_\allowbreak{}angle}.}
+
+\begin{itemize}
+\item \textbf{\texttt{w\_\allowbreak{}angle} is harsher than the bug-fixed \texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D} for both models in T1, and about equal in T2.}
+\begin{itemize}
+\item \textbf{CL:} T1 $\Delta$ \textbf{$-$0.3636 $\pm$ 0.0080} against $-$0.3177 $\pm$ 0.0196 for \texttt{w\_\allowbreak{}meas3dv2} (paired difference $-$0.0459 $\pm$ 0.0118); T2 $\Delta$ $-$0.0634 against $-$0.0640 (paired +0.0006 $\pm$ 0.0025).
+\item \textbf{C + XF:} T1 $\Delta$ \textbf{$-$0.0554 $\pm$ 0.0036} against $-$0.0401 $\pm$ 0.0030 (paired $-$0.0153 $\pm$ 0.0006); T2 $\Delta$ $-$0.0046 against $-$0.0037.
+\end{itemize}
+\item \textbf{The V plane carries the difference.} CL per-plane T1 $\Delta$ for \texttt{w\_\allowbreak{}angle} against \texttt{w\_\allowbreak{}meas3dv2}: U $-$0.3120 vs $-$0.3493, V \textbf{$-$0.4317} vs $-$0.2839, Y $-$0.3518 vs $-$0.3224. C + XF: U $-$0.0380 vs $-$0.0486, V \textbf{$-$0.0842} vs $-$0.0291, Y $-$0.0461 vs $-$0.0427.
+\item \textbf{The along-drift term alone} (\texttt{w\_\allowbreak{}angle\_\allowbreak{}L}, k = 0) costs CL $-$0.2065 and C + XF $-$0.0199 in T1; the slope-dependent term accounts for the rest.
+\item \textbf{Agreement of the mean correction with \texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D\_\allowbreak{}V2}.} Mean \texttt{w\_\allowbreak{}angle} factor minus table value, over the six drift bins: Y $-$0.014 to +0.010; U +0.013 to +0.036; V \textbf{$-$0.092 to $-$0.069}. At the cathode bin the V difference is $-$0.085 (inside the $\pm$0.10 soft check).
+\end{itemize}
+\textbf{Part 3: data / corrected-MC classification (Wire-Cell $\nu$ hits, one training seed).}
+
+\begin{itemize}
+\item \textbf{AUC, real vs open:} config 1 (uncorrected) \textbf{0.630} (95\% CI 0.560 to 0.696); config 2 (\texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D}-corrected) \textbf{0.575} (0.508 to 0.645); config 3 (angle-corrected) \textbf{0.568} (0.503 to 0.636). The paired reductions are +0.055 (95\% CI 0.012 to 0.096) and +0.063 (0.025 to 0.096).
+\item \textbf{The control is at the floor:} real \texttt{ext} against non-$\nu$ overlay hits gives AUC 0.504 (95\% CI 0.497 to 0.511).
+\item \textbf{Corrections move the open data towards real along BDT 1's direction.} BDT 1 AUC against the real test hits: 0.630 (open), 0.595 (\texttt{open\_\allowbreak{}fm3d}), 0.592 (\texttt{open\_\allowbreak{}angle}). The mean score is 0.318 (open), 0.346, 0.348, against 0.422 for real.
+\item \textbf{The remaining separation does not use the width.} Permutation importance of \texttt{rms} is $-$0.0073 (BDT 2) and $-$0.0064 (BDT 3), against +0.0684 in BDT 1; \texttt{tick} and \texttt{wire} carry it. The no-position BDT 1$^{\prime}$ (uncorrected) gives AUC 0.539.
+\item \textbf{The real test set is small:} 25 beam-on events (70 of 1,041 beam-on events have a Wire-Cell $\nu$ hit). The two correction methods are not separated by this test (AUC 0.575 vs 0.568, bootstrap SD about 0.034). The rule for extra training seeds was not met (AUC differences are 2.6 and 3.4 times their bootstrap SD), so one seed was run.
+\end{itemize}
+\section{Setup}
+\begin{itemize}
+\item \textbf{Models:} the 6 existing multi-task models used in rounds 2 and 3: qlfm-M CL and qlfm-M C + XF, \texttt{finetune/\allowbreak{}f0.01}, seeds 0, 1, 2 (\texttt{neutrinoGPU/\allowbreak{}yuhw/\allowbreak{}fm4npp-lartpc-work/\allowbreak{}s3/\allowbreak{}mt/\allowbreak{}qlfm\_\allowbreak{}M\_\allowbreak{}\{CL,C\_\allowbreak{}xf\}/\allowbreak{}finetune/\allowbreak{}f0.01\_\allowbreak{}s\{0,1,2\}}). Not retrained.
+\item \textbf{Test events:} T1 uses 10,000 events, T2 uses 6,568 events, of which 4,673 are bright (same in all 6 runs).
+\item \textbf{Evaluation command} (one job per model; Part 1 and Part 2 variants share one nominal pass):
+\end{itemize}
+\begin{small}\begin{verbatim}
+python -m qlfm.eval_perturb --run <model>/finetune/f0.01_s<seed> --tasks hit,evt_nu \
+  --variants w_meas3d,w_meas3dv2,w_meas3dv2_Y,w_meas3dv2_UV,w_angle,w_angle_L,w_angle_Y,w_angle_UV,\
+l_slow,l_slow_v2,l_comb80,l_comb80_v2 \
+  --save-preds nominal,w_meas3dv2,w_meas3dv2_Y,w_meas3dv2_UV,w_angle,w_angle_Y,w_angle_UV,\
+l_comb80_v2 \
+  --n-boot 1000 --workers 10 --out a1r4/eval/<run>
+\end{verbatim}\end{small}
+\begin{itemize}
+\item \textbf{Metrics:} as in rounds 2 and 3.
+\begin{itemize}
+\item \textbf{T1:} $\nu$/cosmic hit F1, charge-weighted (in-run score) and per-event median (paper definition, from saved predictions).
+\item \textbf{T2:} $\nu$-event AUC, all events and the bright subset (native 3--6 $\mu$s PE $\geq$ 200).
+\end{itemize}
+\item \textbf{Uncertainties:} mean $\pm$ seed SD (ddof = 1) over 3 seeds. Per-seed bootstrap 95\% CIs (1,000 resamples of events) are in Appendix A. Part 3 has one training seed; its CIs are event bootstraps (1,000 resamples, hits kept with their event).
+\item \textbf{Old and new tables.} The old tables are kept so that round-2 and round-3 results keep their meaning. The new ones are added as new names (suffix \texttt{v2}).
+\end{itemize}
+\subsection{Variants}
+Width factors at the six drift-bin centres (ticks from the anode: 388, 1165, 1941, 2718, 3494, 4271). Factors multiply \texttt{hit\_\allowbreak{}rms} of simulated-$\nu$ hits only.
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLL}
+\toprule
+\textbf{Plane} & \textbf{\texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D} (old, round 2)} & \textbf{\texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D\_\allowbreak{}V2} (\texttt{meas3dv2}, new)} \\
+\midrule
+Y & 1.000, 0.967, 0.941, 0.926, 0.915, 0.903 & 1.000, 0.961, 0.931, 0.917, 0.906, 0.907 \\
+V & 1.000, 0.980, 0.954, 0.938, 0.942, 0.941 & 1.000, 0.982, 0.954, 0.938, 0.943, 0.938 \\
+U & 1.000, 0.960, 0.922, 0.907, 0.892, 0.880 & 1.000, 0.957, 0.926, 0.909, 0.887, 0.885 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The new Y table is not monotonic (0.906 $\rightarrow$ 0.907 in the last bin).
+
+Slow-light factors (real/sim, applied to all ophits of flash events), by dt = t $-$ t\_b window:
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLL}
+\toprule
+\textbf{P\_b class} & \textbf{dt window ($\mu$s)} & \textbf{\texttt{slow} (old)} & \textbf{\texttt{slow\_\allowbreak{}v2} (new)} \\
+\midrule
+< 600 PE & 0.5--1.0, 1.0--1.5, 1.5--2.0, 2.0--3.0 & 0.83, 0.65, 0.61, 0.64 & 0.95, 0.61, 0.59, 0.64 \\
+$\geq$ 600 PE & 0.5--1.0, 1.0--1.5, 1.5--2.0, 2.0--3.0 & 0.82, 0.63, 0.48, 0.45 & 0.99, 0.56, 0.42, 0.46 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The late-light factor (\texttt{tail}: 0.37 for dt $\geq$ 8 $\mu$s and P\_b $\geq$ 600 PE) already equals the preplan value, so \texttt{l\_\allowbreak{}tail} is not rerun.
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LL}
+\toprule
+\textbf{Variant} & \textbf{Definition} \\
+\midrule
+\texttt{w\_\allowbreak{}meas3d} & old table, all planes (reproduction) \\
+\texttt{w\_\allowbreak{}meas3dv2}, \texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}Y}, \texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}UV} & new table on all planes, on Y only, on U and V only \\
+\texttt{w\_\allowbreak{}angle} & angle- and drift-dependent correction, all planes (section 1.2) \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}L} & same with k forced to 0 (along-drift term only) \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}Y}, \texttt{w\_\allowbreak{}angle\_\allowbreak{}UV} & \texttt{w\_\allowbreak{}angle} on Y only, on U and V only \\
+\texttt{l\_\allowbreak{}slow}, \texttt{l\_\allowbreak{}comb80} & old slow factors (reproduction); \texttt{l\_\allowbreak{}comb80} = \texttt{scale80} + \texttt{slow} + \texttt{tail} \\
+\texttt{l\_\allowbreak{}slow\_\allowbreak{}v2}, \texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} & new slow factors; \texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} = \texttt{scale80} + \texttt{slow\_\allowbreak{}v2} + \texttt{tail} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\subsection{Angle correction}
+For a simulated-$\nu$ hit with width \texttt{rms} (ticks), drift \texttt{d = max(tick $-$ 830, 0)} (ticks) and plane p:
+
+\begin{small}\begin{verbatim}
+k      = where(isfinite(s), 1 / max(|s|, 0.5)**2, 0)
+dk     = d / 1000
+excess = dL0[p] + dL1[p]*dk + k*(dT0[p] + dT1[p]*dk)            # ticks^2
+rms_new = sqrt(max(rms**2 - excess, 0.25*rms**2))                # floor: rms_new >= rms/2
+\end{verbatim}\end{small}
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{Plane} & \textbf{dL0} & \textbf{dL1} & \textbf{dT0} & \textbf{dT1} \\
+\midrule
+U & $-$0.486 & +0.301 & $-$0.380 & +1.230 \\
+V & +1.024 & +0.425 & +0.899 & +1.065 \\
+Y & $-$0.286 & +0.698 & $-$0.219 & +1.041 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Local slope \texttt{s}:
+
+\begin{itemize}
+\item The neighbourhood set is all hits on the same plane of the same event with finite \texttt{rms} and 0 < integral < 10\^{}6, whether $\nu$ or cosmic.
+\item Positions are wire $\times$ 0.3 cm and tick $\times$ 0.0549 cm. Neighbours are the set members within 1.5 cm, including the hit itself if it is in the set.
+\item With fewer than 5 neighbours, s is undefined (NaN), so k = 0 and only the along-drift term applies.
+\item Otherwise s = min(|e\_w / e\_d|, 50) for the principal axis (e\_w, e\_d) of the unweighted 2 $\times$ 2 covariance of the neighbour positions (s = 50 if e\_d = 0).
+\item Choices not fixed by the preplan: the covariance is unweighted; d is clamped at 0; negative excess broadens the hit (kept as written); a $\nu$ hit with non-finite \texttt{rms} is unchanged.
+\end{itemize}
+Units: \texttt{d} and \texttt{rms} are in ticks, so the deltas are in ticks$^2$. Check (Y, cathode, k = 0, rms = 4 ticks): excess 2.69 ticks$^2$, width factor 0.91, which matches the Y table at the cathode (0.907).
+
+\subsection{Acceptance gates (stage 0, job 7904345, 1 node)}
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LL}
+\toprule
+\textbf{Gate} & \textbf{Outcome} \\
+\midrule
+1. unit tests & passed (log: 23 passed in 6.9 s) \\
+2. width reproduction (smoke, 512 events, 1 CL and 1 C + XF model) & passed: nominal and old \texttt{w\_\allowbreak{}meas3d} T1 within 4 $\times$ 10\^{}-4 of round 2 on the same 261 events (tolerance 1 $\times$ 10\^{}-3) \\
+3. light & passed: PE ratios of \texttt{l\_\allowbreak{}slow\_\allowbreak{}v2} and \texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} equal the definitions; outer windows of \texttt{l\_\allowbreak{}slow} and \texttt{l\_\allowbreak{}comb80} unchanged \\
+4. angle correction & passed: diagnostics reported; soft check passed (cathode bin, smoke, mean \texttt{w\_\allowbreak{}angle} factor against the table: U 0.923 vs 0.885, V 0.851 vs 0.938, Y 0.898 vs 0.907). The production-vs-reference slope check on 20 events is not in the logs I read. \textbf{Eval slowdown with slopes 2.69$\times$ (6 s vs 2 s per pass), above the 1.5$\times$ limit (warning), so stage 1 used \texttt{--workers 10}} (the smoke used 7) \\
+5. BDT dump smoke (20 events per sample) & passed: columns, equal lengths, real-data widths unchanged, corrected widths differ only on simulated-$\nu$ hits, no subrun shared between parts; truth \texttt{is\_\allowbreak{}sim\_\allowbreak{}nu} differs from \texttt{wc\_\allowbreak{}nu} as intended \\
+6. \texttt{qsub}/\texttt{qdel} from a compute node & ok \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\texttt{GATE\_\allowbreak{}OK} was written on 2026-12-01 13:22.
+
+\section{Part 1: bug-fixed corrections}
+\subsection{Width ($\Delta$ vs nominal; nominal row = absolute score)}
+Mean $\pm$ seed SD over 3 seeds. Rows \texttt{w\_\allowbreak{}meas3d} use the old table (rerun here), \texttt{w\_\allowbreak{}meas3dv2*} the new one. (The old $\rightarrow$ new tables below use the stored per-run $\Delta$, so a seed SD can differ from this table in the fourth decimal.)
+
+\textbf{qlfm-M CL}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{variant} & \textbf{T1 charge-wtd} & \textbf{T1 evt-median} & \textbf{T2 all} & \textbf{T2 bright (pe\_win >= 200)} \\
+\midrule
+nominal & 0.9185 $\pm$ 0.0002 & 0.9217 $\pm$ 0.0007 & 0.9932 $\pm$ 0.0028 & 0.9882 $\pm$ 0.0035 \\
+w\_meas3d & $-$0.2877 $\pm$ 0.0165 & $-$0.3283 $\pm$ 0.0198 & $-$0.0554 $\pm$ 0.0081 & $-$0.0778 $\pm$ 0.0195 \\
+w\_meas3dv2 & $-$0.3177 $\pm$ 0.0196 & $-$0.3752 $\pm$ 0.0253 & $-$0.0640 $\pm$ 0.0092 & $-$0.0907 $\pm$ 0.0225 \\
+w\_meas3dv2\_Y & $-$0.1909 $\pm$ 0.0182 & $-$0.2080 $\pm$ 0.0151 & $-$0.0266 $\pm$ 0.0081 & $-$0.0413 $\pm$ 0.0156 \\
+w\_meas3dv2\_UV & $-$0.0794 $\pm$ 0.0035 & $-$0.0960 $\pm$ 0.0026 & $-$0.0020 $\pm$ 0.0010 & $-$0.0031 $\pm$ 0.0013 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+New $-$ old \texttt{w\_\allowbreak{}meas3dv2} $-$ \texttt{w\_\allowbreak{}meas3d} (T1 charge-wtd, per seed paired): $-$0.0300 $\pm$ 0.0034; T2: $-$0.0086 $\pm$ 0.0012
+
+Additivity (T1 charge-wtd), \texttt{w\_\allowbreak{}meas3dv2}: $\Delta$Y + $\Delta$UV = $-$0.2703 $\pm$ 0.0152 vs $\Delta$all = $-$0.3177 $\pm$ 0.0196; per seed $\Delta$Y+$\Delta$UV-$\Delta$all = +0.0393, +0.0538, +0.0492
+
+\textbf{qlfm-M C + XF}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{variant} & \textbf{T1 charge-wtd} & \textbf{T1 evt-median} & \textbf{T2 all} & \textbf{T2 bright (pe\_win >= 200)} \\
+\midrule
+nominal & 0.8593 $\pm$ 0.0017 & 0.8622 $\pm$ 0.0015 & 0.9899 $\pm$ 0.0005 & 0.9689 $\pm$ 0.0004 \\
+w\_meas3d & $-$0.0375 $\pm$ 0.0030 & $-$0.0459 $\pm$ 0.0038 & $-$0.0035 $\pm$ 0.0003 & $-$0.0089 $\pm$ 0.0006 \\
+w\_meas3dv2 & $-$0.0401 $\pm$ 0.0030 & $-$0.0484 $\pm$ 0.0039 & $-$0.0037 $\pm$ 0.0003 & $-$0.0096 $\pm$ 0.0006 \\
+w\_meas3dv2\_Y & $-$0.0259 $\pm$ 0.0018 & $-$0.0314 $\pm$ 0.0032 & $-$0.0023 $\pm$ 0.0003 & $-$0.0062 $\pm$ 0.0007 \\
+w\_meas3dv2\_UV & $-$0.0141 $\pm$ 0.0008 & $-$0.0204 $\pm$ 0.0017 & $-$0.0008 $\pm$ 0.0002 & $-$0.0020 $\pm$ 0.0004 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+New $-$ old \texttt{w\_\allowbreak{}meas3dv2} $-$ \texttt{w\_\allowbreak{}meas3d} (T1 charge-wtd, per seed paired): $-$0.0025 $\pm$ 0.0001; T2: $-$0.0002 $\pm$ 0.0000
+
+Additivity (T1 charge-wtd), \texttt{w\_\allowbreak{}meas3dv2}: $\Delta$Y + $\Delta$UV = $-$0.0401 $\pm$ 0.0024 vs $\Delta$all = $-$0.0401 $\pm$ 0.0030; per seed $\Delta$Y+$\Delta$UV-$\Delta$all = +0.0006, $-$0.0006, +0.0001
+
+Old $\rightarrow$ new for the plane subsets. The old Y-only and U,V-only values are the round-2 values from \texttt{a1r2/\allowbreak{}full} (T1 charge-weighted and T2 all events; those runs have no bright-subset entry for these variants). Mean $\pm$ seed SD of the $\Delta$; the ``new $-$ old'' columns are paired per seed.
+
+\textbf{qlfm-M CL}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{subset} & \textbf{T1 charge-wtd old} & \textbf{T1 new} & \textbf{T1 new $-$ old} & \textbf{T2 all old} & \textbf{T2 new} & \textbf{T2 new $-$ old} \\
+\midrule
+all planes & $-$0.2877 $\pm$ 0.0164 & $-$0.3177 $\pm$ 0.0196 & $-$0.0300 $\pm$ 0.0034 & $-$0.0554 $\pm$ 0.0081 & $-$0.0640 $\pm$ 0.0092 & $-$0.0086 $\pm$ 0.0012 \\
+Y only & $-$0.1680 $\pm$ 0.0158 & $-$0.1909 $\pm$ 0.0182 & $-$0.0229 $\pm$ 0.0024 & $-$0.0229 $\pm$ 0.0070 & $-$0.0266 $\pm$ 0.0081 & $-$0.0037 $\pm$ 0.0011 \\
+U, V only & $-$0.0799 $\pm$ 0.0035 & $-$0.0794 $\pm$ 0.0035 & +0.0005 $\pm$ 0.0000 & $-$0.0020 $\pm$ 0.0009 & $-$0.0020 $\pm$ 0.0010 & +0.0000 $\pm$ 0.0000 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\textbf{qlfm-M C + XF}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{subset} & \textbf{T1 charge-wtd old} & \textbf{T1 new} & \textbf{T1 new $-$ old} & \textbf{T2 all old} & \textbf{T2 new} & \textbf{T2 new $-$ old} \\
+\midrule
+all planes & $-$0.0375 $\pm$ 0.0030 & $-$0.0401 $\pm$ 0.0030 & $-$0.0025 $\pm$ 0.0002 & $-$0.0035 $\pm$ 0.0003 & $-$0.0037 $\pm$ 0.0003 & $-$0.0002 $\pm$ 0.0000 \\
+Y only & $-$0.0234 $\pm$ 0.0017 & $-$0.0259 $\pm$ 0.0018 & $-$0.0025 $\pm$ 0.0001 & $-$0.0022 $\pm$ 0.0003 & $-$0.0023 $\pm$ 0.0003 & $-$0.0001 $\pm$ 0.0000 \\
+U, V only & $-$0.0142 $\pm$ 0.0008 & $-$0.0141 $\pm$ 0.0008 & +0.0001 $\pm$ 0.0000 & $-$0.0008 $\pm$ 0.0002 & $-$0.0008 $\pm$ 0.0002 & +0.0000 $\pm$ 0.0000 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Reading: the new $-$ old change is almost all in the Y-only variant. The U and V table values hardly changed (U by at most 0.005, V by at most 0.003).
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p1_width.pdf}\caption{Part 1: width test, T1 (charge-weighted, left) and T2 (all events, right) $\Delta$ vs nominal, old (grey) and bug-fixed (colour) table. Old bars are shown only for all planes (this round's rerun). Mean over 3 seeds; error bars = seed SD.}\end{figure}
+\subsection{Per-plane T1 ($\Delta$ vs nominal on the plane)}
+Charge-weighted (in-run) and per-event median, bug-fixed table. Subsets: all planes, Y only, U and V only.
+
+\textbf{qlfm-M CL}
+
+Charge-weighted (in-run; $\Delta$ vs nominal on the same plane):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_meas3dv2 $\Delta$} & \textbf{w\_meas3dv2\_Y $\Delta$} & \textbf{w\_meas3dv2\_UV $\Delta$} \\
+\midrule
+U & 0.9013 $\pm$ 0.0002 & $-$0.3493 $\pm$ 0.0166 & $-$0.1183 $\pm$ 0.0169 & $-$0.2016 $\pm$ 0.0076 \\
+V & 0.9016 $\pm$ 0.0009 & $-$0.2839 $\pm$ 0.0145 & $-$0.1394 $\pm$ 0.0150 & $-$0.0619 $\pm$ 0.0067 \\
+Y & 0.9486 $\pm$ 0.0001 & $-$0.3224 $\pm$ 0.0263 & $-$0.3110 $\pm$ 0.0238 & $-$0.0081 $\pm$ 0.0005 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Per-event median F1 (npz; paper definition; $\Delta$ vs nominal):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_meas3dv2 $\Delta$} & \textbf{w\_meas3dv2\_Y $\Delta$} & \textbf{w\_meas3dv2\_UV $\Delta$} \\
+\midrule
+U & 0.8927 $\pm$ 0.0007 & $-$0.5037 $\pm$ 0.0190 & $-$0.0956 $\pm$ 0.0103 & $-$0.2791 $\pm$ 0.0119 \\
+V & 0.8964 $\pm$ 0.0007 & $-$0.3343 $\pm$ 0.0167 & $-$0.1107 $\pm$ 0.0069 & $-$0.0774 $\pm$ 0.0081 \\
+Y & 0.9712 $\pm$ 0.0003 & $-$0.3598 $\pm$ 0.0446 & $-$0.3510 $\pm$ 0.0328 & $-$0.0035 $\pm$ 0.0002 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\textbf{qlfm-M C + XF}
+
+Charge-weighted (in-run; $\Delta$ vs nominal on the same plane):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_meas3dv2 $\Delta$} & \textbf{w\_meas3dv2\_Y $\Delta$} & \textbf{w\_meas3dv2\_UV $\Delta$} \\
+\midrule
+U & 0.8391 $\pm$ 0.0025 & $-$0.0486 $\pm$ 0.0055 & $-$0.0166 $\pm$ 0.0015 & $-$0.0308 $\pm$ 0.0029 \\
+V & 0.8435 $\pm$ 0.0032 & $-$0.0291 $\pm$ 0.0013 & $-$0.0124 $\pm$ 0.0007 & $-$0.0156 $\pm$ 0.0003 \\
+Y & 0.8907 $\pm$ 0.0005 & $-$0.0427 $\pm$ 0.0026 & $-$0.0457 $\pm$ 0.0036 & +0.0006 $\pm$ 0.0002 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Per-event median F1 (npz; paper definition; $\Delta$ vs nominal):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_meas3dv2 $\Delta$} & \textbf{w\_meas3dv2\_Y $\Delta$} & \textbf{w\_meas3dv2\_UV $\Delta$} \\
+\midrule
+U & 0.8193 $\pm$ 0.0018 & $-$0.0758 $\pm$ 0.0090 & $-$0.0210 $\pm$ 0.0021 & $-$0.0515 $\pm$ 0.0056 \\
+V & 0.8307 $\pm$ 0.0044 & $-$0.0416 $\pm$ 0.0033 & $-$0.0147 $\pm$ 0.0015 & $-$0.0259 $\pm$ 0.0029 \\
+Y & 0.9333 $\pm$ 0.0013 & $-$0.0400 $\pm$ 0.0016 & $-$0.0430 $\pm$ 0.0029 & +0.0007 $\pm$ 0.0007 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Old $\rightarrow$ new per-plane $\Delta$ for the all-planes variant (old from \texttt{a1r2/\allowbreak{}full}; charge-weighted from the in-run per-plane scores, per-event median from \texttt{t1\_\allowbreak{}npz.json}):
+
+\textbf{qlfm-M CL}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{plane} & \textbf{T1 charge-wtd $\Delta$ old} & \textbf{new} & \textbf{T1 evt-median $\Delta$ old} & \textbf{new} \\
+\midrule
+U & $-$0.3286 $\pm$ 0.0137 & $-$0.3493 $\pm$ 0.0166 & $-$0.4699 $\pm$ 0.0153 & $-$0.5037 $\pm$ 0.0190 \\
+V & $-$0.2566 $\pm$ 0.0119 & $-$0.2839 $\pm$ 0.0145 & $-$0.2974 $\pm$ 0.0138 & $-$0.3343 $\pm$ 0.0167 \\
+Y & $-$0.2827 $\pm$ 0.0223 & $-$0.3224 $\pm$ 0.0263 & $-$0.2881 $\pm$ 0.0336 & $-$0.3598 $\pm$ 0.0446 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\textbf{qlfm-M C + XF}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{plane} & \textbf{T1 charge-wtd $\Delta$ old} & \textbf{new} & \textbf{T1 evt-median $\Delta$ old} & \textbf{new} \\
+\midrule
+U & $-$0.0471 $\pm$ 0.0056 & $-$0.0486 $\pm$ 0.0055 & $-$0.0737 $\pm$ 0.0094 & $-$0.0758 $\pm$ 0.0090 \\
+V & $-$0.0274 $\pm$ 0.0013 & $-$0.0291 $\pm$ 0.0013 & $-$0.0393 $\pm$ 0.0029 & $-$0.0416 $\pm$ 0.0033 \\
+Y & $-$0.0385 $\pm$ 0.0025 & $-$0.0427 $\pm$ 0.0026 & $-$0.0357 $\pm$ 0.0013 & $-$0.0400 $\pm$ 0.0016 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p1_width_plane.pdf}\caption{Part 1: per-plane T1 (charge-weighted) $\Delta$ vs nominal on the same plane, bug-fixed table: Y only, U and V only, all planes. Mean over 3 seeds; error bars = seed SD.}\end{figure}
+\subsection{Light}
+$\Delta$ vs nominal; nominal row = absolute score. \texttt{l\_\allowbreak{}slow} and \texttt{l\_\allowbreak{}comb80} use the old slow factors (rerun), \texttt{*\_\allowbreak{}v2} the new ones. \texttt{l\_\allowbreak{}tail} is not rerun; its round-2 row is quoted from \texttt{a1l1/\allowbreak{}full} below each table.
+
+\textbf{qlfm-M CL}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{variant} & \textbf{T1 charge-wtd} & \textbf{T1 evt-median} & \textbf{T2 all} & \textbf{T2 bright (pe\_win >= 200)} \\
+\midrule
+nominal & 0.9185 $\pm$ 0.0002 & 0.9217 $\pm$ 0.0007 & 0.9932 $\pm$ 0.0028 & 0.9882 $\pm$ 0.0035 \\
+l\_slow & $-$0.0003 $\pm$ 0.0000 & $-$0.0006 $\pm$ 0.0001 & +0.0001 $\pm$ 0.0002 & +0.0006 $\pm$ 0.0006 \\
+l\_slow\_v2 & $-$0.0003 $\pm$ 0.0000 & $-$0.0006 $\pm$ 0.0002 & +0.0001 $\pm$ 0.0002 & +0.0005 $\pm$ 0.0006 \\
+l\_comb80 & $-$0.0010 $\pm$ 0.0001 & $-$0.0020 $\pm$ 0.0003 & +0.0001 $\pm$ 0.0003 & +0.0005 $\pm$ 0.0008 \\
+l\_comb80\_v2 & $-$0.0010 $\pm$ 0.0001 & $-$0.0019 $\pm$ 0.0003 & +0.0001 $\pm$ 0.0003 & +0.0005 $\pm$ 0.0008 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+New $-$ old \texttt{l\_\allowbreak{}slow\_\allowbreak{}v2} $-$ \texttt{l\_\allowbreak{}slow}: T1 +0.0000 $\pm$ 0.0000; T2 $-$0.0000 $\pm$ 0.0000; T2 bright $-$0.0000 $\pm$ 0.0000
+
+New $-$ old \texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} $-$ \texttt{l\_\allowbreak{}comb80}: T1 +0.0000 $\pm$ 0.0000; T2 $-$0.0000 $\pm$ 0.0000; T2 bright $-$0.0000 $\pm$ 0.0000
+
+\texttt{l\_\allowbreak{}tail} (round 2, not rerun, from \texttt{a1l1/\allowbreak{}full}): T1 $\Delta$ $-$0.0000 $\pm$ 0.0000, T2 $\Delta$ +0.0000 $\pm$ 0.0000, T2 bright $\Delta$ $-$0.0002 $\pm$ 0.0005
+
+\textbf{qlfm-M C + XF}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{variant} & \textbf{T1 charge-wtd} & \textbf{T1 evt-median} & \textbf{T2 all} & \textbf{T2 bright (pe\_win >= 200)} \\
+\midrule
+nominal & 0.8593 $\pm$ 0.0017 & 0.8622 $\pm$ 0.0015 & 0.9899 $\pm$ 0.0005 & 0.9689 $\pm$ 0.0004 \\
+l\_slow & $-$0.0035 $\pm$ 0.0003 & $-$0.0057 $\pm$ 0.0004 & +0.0003 $\pm$ 0.0000 & +0.0007 $\pm$ 0.0003 \\
+l\_slow\_v2 & $-$0.0033 $\pm$ 0.0004 & $-$0.0055 $\pm$ 0.0005 & +0.0003 $\pm$ 0.0000 & +0.0007 $\pm$ 0.0002 \\
+l\_comb80 & $-$0.0099 $\pm$ 0.0002 & $-$0.0154 $\pm$ 0.0011 & $-$0.0001 $\pm$ 0.0001 & $-$0.0000 $\pm$ 0.0004 \\
+l\_comb80\_v2 & $-$0.0097 $\pm$ 0.0002 & $-$0.0151 $\pm$ 0.0012 & $-$0.0001 $\pm$ 0.0001 & $-$0.0001 $\pm$ 0.0004 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+New $-$ old \texttt{l\_\allowbreak{}slow\_\allowbreak{}v2} $-$ \texttt{l\_\allowbreak{}slow}: T1 +0.0002 $\pm$ 0.0000; T2 $-$0.0000 $\pm$ 0.0000; T2 bright $-$0.0000 $\pm$ 0.0000
+
+New $-$ old \texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} $-$ \texttt{l\_\allowbreak{}comb80}: T1 +0.0002 $\pm$ 0.0000; T2 +0.0000 $\pm$ 0.0000; T2 bright $-$0.0000 $\pm$ 0.0000
+
+\texttt{l\_\allowbreak{}tail} (round 2, not rerun, from \texttt{a1l1/\allowbreak{}full}): T1 $\Delta$ +0.0001 $\pm$ 0.0001, T2 $\Delta$ $-$0.0002 $\pm$ 0.0001, T2 bright $\Delta$ $-$0.0004 $\pm$ 0.0002
+
+T2 by native P\_b class ($\Delta$ vs nominal), CL:
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLL}
+\toprule
+\textbf{variant} & \textbf{P\_b < 600 PE} & \textbf{P\_b >= 600 PE} \\
+\midrule
+l\_slow & $-$0.0001 $\pm$ 0.0005 & +0.0011 $\pm$ 0.0013 \\
+l\_slow\_v2 & $-$0.0001 $\pm$ 0.0004 & +0.0011 $\pm$ 0.0013 \\
+l\_comb80 & $-$0.0004 $\pm$ 0.0009 & +0.0013 $\pm$ 0.0014 \\
+l\_comb80\_v2 & $-$0.0004 $\pm$ 0.0009 & +0.0013 $\pm$ 0.0014 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+T2 by native P\_b class ($\Delta$ vs nominal), C + XF:
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLL}
+\toprule
+\textbf{variant} & \textbf{P\_b < 600 PE} & \textbf{P\_b >= 600 PE} \\
+\midrule
+l\_slow & +0.0001 $\pm$ 0.0001 & +0.0007 $\pm$ 0.0004 \\
+l\_slow\_v2 & +0.0001 $\pm$ 0.0001 & +0.0007 $\pm$ 0.0003 \\
+l\_comb80 & $-$0.0006 $\pm$ 0.0002 & $-$0.0004 $\pm$ 0.0012 \\
+l\_comb80\_v2 & $-$0.0006 $\pm$ 0.0002 & $-$0.0004 $\pm$ 0.0012 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Measured PE ratio after/before the correction by P\_b class and dt window (first seed; windows dt = t $-$ t\_b: [$-$0.25, 0.5), [0.5, 3), [3, 8), [8, $\infty$) $\mu$s). The CL and C + XF first seeds give the same values. The bug-fixed factors change the [0.5, 3) $\mu$s ratio from 0.680 to 0.694 (dim) and from 0.532 to 0.533 (bright):
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLL}
+\toprule
+\textbf{variant} & \textbf{dim} & \textbf{bright} \\
+\midrule
+l\_slow & [1.0, 0.6797, 1.0, 1.0] & [1.0, 0.5323, 1.0, 1.0] \\
+l\_slow\_v2 & [1.0, 0.6936, 1.0, 1.0] & [1.0, 0.5333, 1.0, 1.0] \\
+l\_comb80 & [0.8, 0.5438, 1.0, 1.0] & [0.8, 0.4259, 1.0, 0.37] \\
+l\_comb80\_v2 & [0.8, 0.5549, 1.0, 1.0] & [0.8, 0.4266, 1.0, 0.37] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p1_light.pdf}\caption{Part 1: light test, T1 (charge-weighted, left) and T2 (all events, right) $\Delta$ vs nominal for \texttt{l\_\allowbreak{}slow} and \texttt{l\_\allowbreak{}comb80}, old (grey) and bug-fixed factors. Mean over 3 seeds; error bars = seed SD.}\end{figure}
+\section{Part 2: angle-dependent width correction}
+\subsection{\texttt{w\_\allowbreak{}angle} against the bug-fixed \texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D}}
+$\Delta$ vs nominal; nominal row = absolute score. \texttt{w\_\allowbreak{}meas3dv2} rows are from the same jobs, so the $\Delta$ are paired.
+
+\textbf{qlfm-M CL}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{variant} & \textbf{T1 charge-wtd} & \textbf{T1 evt-median} & \textbf{T2 all} & \textbf{T2 bright (pe\_win >= 200)} \\
+\midrule
+nominal & 0.9185 $\pm$ 0.0002 & 0.9217 $\pm$ 0.0007 & 0.9932 $\pm$ 0.0028 & 0.9882 $\pm$ 0.0035 \\
+w\_angle & $-$0.3636 $\pm$ 0.0080 & $-$0.4424 $\pm$ 0.0161 & $-$0.0634 $\pm$ 0.0106 & $-$0.0902 $\pm$ 0.0236 \\
+w\_angle\_L & $-$0.2065 $\pm$ 0.0069 & $-$0.2017 $\pm$ 0.0069 & $-$0.0299 $\pm$ 0.0064 & $-$0.0435 $\pm$ 0.0124 \\
+w\_angle\_Y & $-$0.1507 $\pm$ 0.0105 & $-$0.1650 $\pm$ 0.0104 & $-$0.0193 $\pm$ 0.0062 & $-$0.0292 $\pm$ 0.0115 \\
+w\_angle\_UV & $-$0.1262 $\pm$ 0.0050 & $-$0.1445 $\pm$ 0.0030 & $-$0.0046 $\pm$ 0.0022 & $-$0.0076 $\pm$ 0.0035 \\
+w\_meas3dv2 & $-$0.3177 $\pm$ 0.0196 & $-$0.3752 $\pm$ 0.0253 & $-$0.0640 $\pm$ 0.0092 & $-$0.0907 $\pm$ 0.0225 \\
+w\_meas3dv2\_Y & $-$0.1909 $\pm$ 0.0182 & $-$0.2080 $\pm$ 0.0151 & $-$0.0266 $\pm$ 0.0081 & $-$0.0413 $\pm$ 0.0156 \\
+w\_meas3dv2\_UV & $-$0.0794 $\pm$ 0.0035 & $-$0.0960 $\pm$ 0.0026 & $-$0.0020 $\pm$ 0.0010 & $-$0.0031 $\pm$ 0.0013 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\texttt{w\_\allowbreak{}angle} $-$ \texttt{w\_\allowbreak{}meas3dv2} (per seed paired $\Delta$ difference): T1 charge-wtd $-$0.0459 $\pm$ 0.0118; T2 +0.0006 $\pm$ 0.0025; T2 bright +0.0004 $\pm$ 0.0029
+
+Additivity (T1 charge-wtd), \texttt{w\_\allowbreak{}angle}: $\Delta$Y + $\Delta$UV = $-$0.2769 $\pm$ 0.0058 vs $\Delta$all = $-$0.3636 $\pm$ 0.0080; per seed $\Delta$Y+$\Delta$UV-$\Delta$all = +0.0824, +0.0894, +0.0882
+
+\textbf{qlfm-M C + XF}
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLL}
+\toprule
+\textbf{variant} & \textbf{T1 charge-wtd} & \textbf{T1 evt-median} & \textbf{T2 all} & \textbf{T2 bright (pe\_win >= 200)} \\
+\midrule
+nominal & 0.8593 $\pm$ 0.0017 & 0.8622 $\pm$ 0.0015 & 0.9899 $\pm$ 0.0005 & 0.9689 $\pm$ 0.0004 \\
+w\_angle & $-$0.0554 $\pm$ 0.0036 & $-$0.0684 $\pm$ 0.0024 & $-$0.0046 $\pm$ 0.0003 & $-$0.0120 $\pm$ 0.0009 \\
+w\_angle\_L & $-$0.0199 $\pm$ 0.0013 & $-$0.0251 $\pm$ 0.0021 & $-$0.0022 $\pm$ 0.0002 & $-$0.0059 $\pm$ 0.0006 \\
+w\_angle\_Y & $-$0.0257 $\pm$ 0.0019 & $-$0.0315 $\pm$ 0.0031 & $-$0.0022 $\pm$ 0.0004 & $-$0.0056 $\pm$ 0.0007 \\
+w\_angle\_UV & $-$0.0289 $\pm$ 0.0005 & $-$0.0379 $\pm$ 0.0019 & $-$0.0014 $\pm$ 0.0001 & $-$0.0038 $\pm$ 0.0007 \\
+w\_meas3dv2 & $-$0.0401 $\pm$ 0.0030 & $-$0.0484 $\pm$ 0.0039 & $-$0.0037 $\pm$ 0.0003 & $-$0.0096 $\pm$ 0.0006 \\
+w\_meas3dv2\_Y & $-$0.0259 $\pm$ 0.0018 & $-$0.0314 $\pm$ 0.0032 & $-$0.0023 $\pm$ 0.0003 & $-$0.0062 $\pm$ 0.0007 \\
+w\_meas3dv2\_UV & $-$0.0141 $\pm$ 0.0008 & $-$0.0204 $\pm$ 0.0017 & $-$0.0008 $\pm$ 0.0002 & $-$0.0020 $\pm$ 0.0004 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\texttt{w\_\allowbreak{}angle} $-$ \texttt{w\_\allowbreak{}meas3dv2} (per seed paired $\Delta$ difference): T1 charge-wtd $-$0.0153 $\pm$ 0.0006; T2 $-$0.0009 $\pm$ 0.0000; T2 bright $-$0.0023 $\pm$ 0.0005
+
+Additivity (T1 charge-wtd), \texttt{w\_\allowbreak{}angle}: $\Delta$Y + $\Delta$UV = $-$0.0545 $\pm$ 0.0022 vs $\Delta$all = $-$0.0554 $\pm$ 0.0036; per seed $\Delta$Y+$\Delta$UV-$\Delta$all = +0.0023, $-$0.0005, +0.0009
+
+Additivity is not satisfied for CL with either correction ($\Delta$Y + $\Delta$UV is less negative than $\Delta$all by 0.039 to 0.054 for \texttt{w\_\allowbreak{}meas3dv2} and 0.082 to 0.089 for \texttt{w\_\allowbreak{}angle}, per seed); for C + XF it holds within 0.003.
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_angle_vs_meas.pdf}\caption{Part 2: \texttt{w\_\allowbreak{}angle} (colour) against the bug-fixed \texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D} (grey), T1 (charge-weighted, left) and T2 (all events, right) $\Delta$ vs nominal, all planes, Y only, U and V only. Mean over 3 seeds; error bars = seed SD.}\end{figure}
+\subsection{Per-plane T1}
+$\Delta$ vs nominal on the same plane (charge-weighted, then per-event median).
+
+\textbf{qlfm-M CL}
+
+Charge-weighted (in-run; $\Delta$ vs nominal on the same plane):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_angle $\Delta$} & \textbf{w\_angle\_Y $\Delta$} & \textbf{w\_angle\_UV $\Delta$} & \textbf{w\_meas3dv2 $\Delta$} \\
+\midrule
+U & 0.9013 $\pm$ 0.0002 & $-$0.3120 $\pm$ 0.0071 & $-$0.0882 $\pm$ 0.0105 & $-$0.1177 $\pm$ 0.0060 & $-$0.3493 $\pm$ 0.0166 \\
+V & 0.9016 $\pm$ 0.0009 & $-$0.4317 $\pm$ 0.0122 & $-$0.1055 $\pm$ 0.0089 & $-$0.2900 $\pm$ 0.0129 & $-$0.2839 $\pm$ 0.0145 \\
+Y & 0.9486 $\pm$ 0.0001 & $-$0.3518 $\pm$ 0.0154 & $-$0.2535 $\pm$ 0.0128 & $-$0.0196 $\pm$ 0.0014 & $-$0.3224 $\pm$ 0.0263 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Per-event median F1 (npz; paper definition; $\Delta$ vs nominal):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_angle $\Delta$} & \textbf{w\_angle\_Y $\Delta$} & \textbf{w\_angle\_UV $\Delta$} & \textbf{w\_meas3dv2 $\Delta$} \\
+\midrule
+U & 0.8927 $\pm$ 0.0007 & $-$0.4120 $\pm$ 0.0070 & $-$0.0713 $\pm$ 0.0063 & $-$0.1496 $\pm$ 0.0063 & $-$0.5037 $\pm$ 0.0190 \\
+V & 0.8964 $\pm$ 0.0007 & $-$0.6036 $\pm$ 0.0249 & $-$0.0855 $\pm$ 0.0065 & $-$0.4111 $\pm$ 0.0178 & $-$0.3343 $\pm$ 0.0167 \\
+Y & 0.9712 $\pm$ 0.0003 & $-$0.4226 $\pm$ 0.0305 & $-$0.2594 $\pm$ 0.0168 & $-$0.0096 $\pm$ 0.0011 & $-$0.3598 $\pm$ 0.0446 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\textbf{qlfm-M C + XF}
+
+Charge-weighted (in-run; $\Delta$ vs nominal on the same plane):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_angle $\Delta$} & \textbf{w\_angle\_Y $\Delta$} & \textbf{w\_angle\_UV $\Delta$} & \textbf{w\_meas3dv2 $\Delta$} \\
+\midrule
+U & 0.8391 $\pm$ 0.0025 & $-$0.0380 $\pm$ 0.0046 & $-$0.0155 $\pm$ 0.0016 & $-$0.0210 $\pm$ 0.0021 & $-$0.0486 $\pm$ 0.0055 \\
+V & 0.8435 $\pm$ 0.0032 & $-$0.0842 $\pm$ 0.0038 & $-$0.0115 $\pm$ 0.0005 & $-$0.0722 $\pm$ 0.0006 & $-$0.0291 $\pm$ 0.0013 \\
+Y & 0.8907 $\pm$ 0.0005 & $-$0.0461 $\pm$ 0.0030 & $-$0.0467 $\pm$ 0.0040 & $-$0.0003 $\pm$ 0.0006 & $-$0.0427 $\pm$ 0.0026 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Per-event median F1 (npz; paper definition; $\Delta$ vs nominal):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLL}
+\toprule
+\textbf{plane} & \textbf{nominal} & \textbf{w\_angle $\Delta$} & \textbf{w\_angle\_Y $\Delta$} & \textbf{w\_angle\_UV $\Delta$} & \textbf{w\_meas3dv2 $\Delta$} \\
+\midrule
+U & 0.8193 $\pm$ 0.0018 & $-$0.0571 $\pm$ 0.0072 & $-$0.0202 $\pm$ 0.0030 & $-$0.0339 $\pm$ 0.0034 & $-$0.0758 $\pm$ 0.0090 \\
+V & 0.8307 $\pm$ 0.0044 & $-$0.1300 $\pm$ 0.0068 & $-$0.0139 $\pm$ 0.0021 & $-$0.1147 $\pm$ 0.0012 & $-$0.0416 $\pm$ 0.0033 \\
+Y & 0.9333 $\pm$ 0.0013 & $-$0.0437 $\pm$ 0.0018 & $-$0.0450 $\pm$ 0.0032 & +0.0001 $\pm$ 0.0007 & $-$0.0400 $\pm$ 0.0016 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_angle_plane.pdf}\caption{Part 2: per-plane T1 (charge-weighted) $\Delta$, \texttt{w\_\allowbreak{}angle} against \texttt{w\_\allowbreak{}meas3dv2}, all planes corrected. Mean over 3 seeds; error bars = seed SD.}\end{figure}
+\subsection{Correction diagnostics}
+Computed on the simulated-$\nu$ hits of the test events (13,806,170 hits with finite \texttt{rms}; identical in every job).
+
+\begin{itemize}
+\item simulated-nu hits with finite rms: 13806170
+\item fraction with fewer than 5 neighbours (s undefined, k = 0): 0.1092
+\item fraction at the rms/2 floor: 0.0207; broadened (negative excess): 0.0859; s at the cap (50): 0.0284
+\item s quantiles (finite s): 0.01: 0.0464, 0.05: 0.285, 0.25: 1.19, 0.5: 2.41, 0.75: 5.41, 0.95: 28.2, 0.99: 50
+\item per plane (U V Y) floor fraction [0.0194, 0.0416, 0.0069], broadened fraction [0.2091, 0.0, 0.065]
+\end{itemize}
+Of these hits, 7.4\% have |s| < 0.5 (along the drift), 31.1\% have 0.5 $\leq$ |s| $\leq$ 2, 50.6\% have |s| > 2 and 10.9\% have s undefined.
+
+Mean \texttt{rms\_\allowbreak{}new /\allowbreak{} rms} per plane and drift bin, against the \texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D\_\allowbreak{}V2} table (all slope classes). Columns b0 to b5 are the drift bins with centres 388, 1165, 1941, 2718, 3494, 4271 ticks (bracketed in the header).
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{plane} & \textbf{b0 (388)} & \textbf{b1 (1165)} & \textbf{b2 (1941)} & \textbf{b3 (2718)} & \textbf{b4 (3494)} & \textbf{b5 (4271)} \\
+\midrule
+U w\_angle & 1.013 & 0.982 & 0.958 & 0.938 & 0.923 & 0.910 \\
+U table & 1.000 & 0.957 & 0.926 & 0.909 & 0.887 & 0.885 \\
+V w\_angle & 0.908 & 0.891 & 0.880 & 0.869 & 0.859 & 0.853 \\
+V table & 1.000 & 0.982 & 0.954 & 0.938 & 0.943 & 0.938 \\
+Y w\_angle & 0.998 & 0.965 & 0.941 & 0.922 & 0.906 & 0.893 \\
+Y table & 1.000 & 0.961 & 0.931 & 0.917 & 0.906 & 0.907 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Mean \texttt{w\_\allowbreak{}angle} factor minus table value, by bin 0 to 5: U +0.013, +0.025, +0.032, +0.029, +0.036, +0.025; V $-$0.092, $-$0.091, $-$0.074, $-$0.069, $-$0.084, $-$0.085; Y $-$0.002, +0.004, +0.010, +0.005, 0.000, $-$0.014.
+
+Smoke versus full sample: the stage-0 smoke gave a cathode-bin V difference of $-$0.087 (0.851 vs 0.938). An earlier development run on about 40 events showed about 0.15 for V at the cathode; that value is not recorded in the result files and is quoted from the request. On the full sample the difference is $-$0.085, inside the 0.10 soft check.
+
+The same factor split by slope class (|s| < 0.5 along the drift; 0.5 to 2; > 2 along the wire; undefined), with hit counts:
+
+Plane U:
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{class} & \textbf{bin 0} & \textbf{bin 1} & \textbf{bin 2} & \textbf{bin 3} & \textbf{bin 4} & \textbf{bin 5} \\
+\midrule
+<0.5 & 0.995 (n=43420) & 0.877 (n=56293) & 0.795 (n=62212) & 0.738 (n=70790) & 0.695 (n=73167) & 0.651 (n=62562) \\
+0.5-2 & 1.010 (n=186111) & 0.972 (n=221579) & 0.944 (n=233729) & 0.923 (n=239616) & 0.906 (n=230535) & 0.891 (n=188208) \\
+>2 & 1.019 (n=235472) & 1.003 (n=292948) & 0.991 (n=289218) & 0.981 (n=307076) & 0.974 (n=305942) & 0.968 (n=265859) \\
+undefined & 1.014 (n=80314) & 1.005 (n=93868) & 0.997 (n=92248) & 0.991 (n=88238) & 0.986 (n=78610) & 0.982 (n=62816) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Plane V:
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{class} & \textbf{bin 0} & \textbf{bin 1} & \textbf{bin 2} & \textbf{bin 3} & \textbf{bin 4} & \textbf{bin 5} \\
+\midrule
+<0.5 & 0.770 (n=48597) & 0.721 (n=60835) & 0.692 (n=65766) & 0.662 (n=70486) & 0.630 (n=69208) & 0.616 (n=59025) \\
+0.5-2 & 0.895 (n=209406) & 0.875 (n=246187) & 0.861 (n=252750) & 0.849 (n=263397) & 0.840 (n=253825) & 0.832 (n=201892) \\
+>2 & 0.928 (n=265531) & 0.921 (n=305700) & 0.914 (n=307885) & 0.909 (n=325283) & 0.905 (n=323329) & 0.901 (n=269904) \\
+undefined & 0.952 (n=86246) & 0.947 (n=100350) & 0.943 (n=98310) & 0.939 (n=92133) & 0.934 (n=82413) & 0.929 (n=66134) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Plane Y:
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{class} & \textbf{bin 0} & \textbf{bin 1} & \textbf{bin 2} & \textbf{bin 3} & \textbf{bin 4} & \textbf{bin 5} \\
+\midrule
+<0.5 & 0.974 (n=33228) & 0.876 (n=41037) & 0.805 (n=45066) & 0.750 (n=52857) & 0.705 (n=56065) & 0.661 (n=47258) \\
+0.5-2 & 0.994 (n=232329) & 0.956 (n=272337) & 0.930 (n=278449) & 0.910 (n=292169) & 0.893 (n=270378) & 0.880 (n=218620) \\
+>2 & 1.000 (n=510830) & 0.973 (n=605200) & 0.952 (n=599260) & 0.937 (n=626752) & 0.924 (n=618647) & 0.913 (n=534926) \\
+undefined & 1.001 (n=79407) & 0.982 (n=90598) & 0.969 (n=90082) & 0.959 (n=85995) & 0.949 (n=77013) & 0.941 (n=62244) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Readings (derived from the tables above):
+
+\begin{itemize}
+\item The correction acts mainly on hits running along the drift (|s| < 0.5): mean factors fall to 0.62 (V), 0.65 (U) and 0.66 (Y) at the cathode bin (k = 4 there).
+\item V is the only plane whose mean factor is below the table in every bin, including the first (0.908 against 1.000). At bin 0 its class means are already 0.770, 0.895, 0.928 and 0.952 (by increasing |s|, then undefined); dL0 = +1.024 on V gives a positive excess at zero drift.
+\item U is broadened (negative excess) for 20.9\% of its hits, V for none and Y for 6.5\% (U has dL0 = $-$0.486 and dT0 = $-$0.380).
+\end{itemize}
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_factor_vs_drift.pdf}\caption{Part 2: mean \texttt{rms\_\allowbreak{}new/\allowbreak{}rms} against drift per plane for \texttt{w\_\allowbreak{}angle} (all hits and by slope class) and the \texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D\_\allowbreak{}V2} curve.}\end{figure}
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_slope_hist.pdf}\caption{Part 2: distribution of the local slope |s| (capped at 50) for simulated-$\nu$ hits with s defined.}\end{figure}
+\section{Part 3: data / corrected-MC classification}
+\subsection{Samples and splits}
+Real data: \texttt{beam\_\allowbreak{}on} of the round-1 corpus (\texttt{ub\_\allowbreak{}r1/\allowbreak{}beam\_\allowbreak{}on\_\allowbreak{}p0}). Open data: \texttt{ub\_\allowbreak{}r1/\allowbreak{}bnb\_\allowbreak{}overlay\_\allowbreak{}p0}, converted by the same chain. The corrected versions \texttt{open\_\allowbreak{}fm3d} (\texttt{w\_\allowbreak{}meas3dv2}) and \texttt{open\_\allowbreak{}angle} (\texttt{w\_\allowbreak{}angle}) use the same overlay events, with widths changed on simulated-$\nu$ hits only (real-data widths are never changed; gate 5). Features: \texttt{integral}, \texttt{rms}, \texttt{plane}, \texttt{wire}, \texttt{tick}.
+
+Selection \texttt{wcnu} (main): Wire-Cell $\nu$ hits on both sides (\texttt{hit\_\allowbreak{}wc\_\allowbreak{}main} and the event-level WC flags). Selection \texttt{cosmic} (control): all \texttt{ext} hits against \texttt{bnb\_\allowbreak{}overlay} hits with \texttt{is\_\allowbreak{}sim\_\allowbreak{}nu = 0}; only BDT 1 is trained there.
+
+Events and hits in the dump (counted from \texttt{bdt/\allowbreak{}hits\_\allowbreak{}*.npz} and \texttt{bdt/\allowbreak{}splits.npz}; parts 0, 1, 2 = train, validation, test, split by subrun):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{sample} & \textbf{events} & \textbf{hits} & \textbf{WC $\nu$ hits} & \textbf{events with $\geq$ 1 WC $\nu$ hit} & \textbf{train / val / test events} & \textbf{train / val / test events with WC $\nu$ hits} \\
+\midrule
+\texttt{beam\_\allowbreak{}on} (real) & 1,041 & 17,163,031 & 54,193 & 70 & 515 / 211 / 315 & 32 / 13 / 25 \\
+\texttt{ext} (real) & 1,248 & 19,800,873 & 14,177 & 27 & 620 / 238 / 390 & 16 / 4 / 7 \\
+\texttt{bnb\_\allowbreak{}overlay} (open) & 1,013 & 15,646,177 & 271,516 & 305 & 506 / 168 / 339 & 147 / 48 / 110 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\begin{itemize}
+\item \textbf{Wire-Cell-selected events.} In the dump, \textbf{70 of the 1,041 \texttt{beam\_\allowbreak{}on} events} have at least one WC $\nu$ hit (54,193 hits); the test part has \textbf{25}. In \texttt{bnb\_\allowbreak{}overlay}, 305 of 1,013 events have WC $\nu$ hits (test: 110).
+\item \textbf{The earlier 849 is not a beam-on number.} 849 equals the number of \texttt{bnb\_\allowbreak{}overlay} events with simulated-$\nu$ hits (849 events with simulated-$\nu$ hits and 514,184 simulated-$\nu$ hits). The plan's ``70 of 849'' mixed two samples; the beam-on figures are 70 of 1,041. That the earlier 849 came from this overlay count is an inference from the match; it is not documented elsewhere.
+\item Hit counts in the \texttt{wcnu} selection (train / validation / test): real 24,756 / 11,076 / 18,361; open 139,671 / 39,564 / 92,281 (no subsampling). Test events: 25 real, 110 open. Of the 92,281 open test hits, 87,656 (95.0\%) are simulated-$\nu$ hits.
+\item \texttt{cosmic} selection: 2,000,000 hits per class in each of train, validation and test (subsampling cap); test events 390 real (\texttt{ext}), 339 open.
+\item The cross-check against the published open-data test split (plan 3.1) is not in the outputs and was not done.
+\end{itemize}
+Training: \texttt{HistGradientBoostingClassifier}, learning rate 0.1, 63 leaf nodes, \texttt{plane} categorical, class-balanced weights, warm-started in steps of 50 iterations (up to 500) with early stopping on the validation log-loss. The validation log-loss was lowest at the first check (50 iterations) in every BDT, so all BDTs have 50 iterations:
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLL}
+\toprule
+\textbf{selection} & \textbf{training iterations kept} & \textbf{validation log-loss at 50, 100, 150 iterations} \\
+\midrule
+\texttt{wcnu} BDT 1 & 50 & 0.9432, 1.1314, 1.2827 \\
+\texttt{wcnu} BDT 2 & 50 & 0.9868, 1.1578, 1.2729 \\
+\texttt{wcnu} BDT 3 & 50 & 0.9621, 1.1319, 1.2797 \\
+\texttt{wcnu} BDT 1$^{\prime}$ & 50 & 0.7115, 0.7170, 0.7224 \\
+\texttt{cosmic} BDT 1 & 50 & 0.6933, 0.6937, 0.6941 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+For the \texttt{wcnu} BDTs the validation loss is above ln 2 = 0.693 and rises with iterations, so the classifier does not generalise from the training events to the validation events (reading: few real events, 32 in training and 13 in validation, so event- or subrun-level differences dominate). The \texttt{cosmic} control is at ln 2.
+
+\subsection{AUCs}
+AUC = P(score of a real hit > score of an open hit) on the test part. Intervals are bootstrap over test events (1,000 resamples); differences are paired on the same resampled events.
+
+\begin{center}\scriptsize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLLL}
+\toprule
+\textbf{config} & \textbf{BDT} & \textbf{samples} & \textbf{AUC} & \textbf{68\% CI} & \textbf{95\% CI} & \textbf{AUC(1) $-$ AUC(this), 68\% CI} & \textbf{AUC(1) $-$ AUC(this), 95\% CI} \\
+\midrule
+config1 & 1 & real vs open & 0.6301 & [0.598, 0.665] & [0.560, 0.696] &  &  \\
+config2 & 2 & real vs open\_fm3d & 0.5750 & [0.540, 0.609] & [0.508, 0.645] & +0.0551 [0.034, 0.078] & [0.012, 0.096] \\
+config3 & 3 & real vs open\_angle & 0.5676 & [0.534, 0.601] & [0.503, 0.636] & +0.0625 [0.045, 0.082] & [0.025, 0.096] \\
+BDT 1$^{\prime}$ (no wire, tick) & 1$^{\prime}$ & real vs open & 0.5391 & [0.509, 0.568] & [0.473, 0.596] &  &  \\
+\texttt{cosmic} control & 1 & ext vs overlay non-$\nu$ & 0.5038 & [0.500, 0.508] & [0.497, 0.511] &  &  \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p3_roc.pdf}\caption{Part 3: ROC curves for configurations 1 to 3 (Wire-Cell $\nu$ hits) and the \texttt{cosmic} control.}\end{figure}
+\textbf{Extra seeds.} The plan trains 2 more seeds if an AUC difference is within 2$\times$ its bootstrap error. The differences are +0.0551 (bootstrap SD 0.0215, ratio 2.57) and +0.0625 (SD 0.0183, ratio 3.41), so the rule was not triggered and one seed was run. The 95\% CIs of the AUCs themselves are wide (about $\pm$0.07). There is no seed spread to quote.
+
+\subsection{Fixed classifier and score distributions}
+BDT 1 applied to the corrected open data (configurations 4 and 5). Fixed-classifier AUC is against the same real test hits; KS is the Kolmogorov--Smirnov distance to the real-data score distribution of BDT 1.
+
+\begin{center}\scriptsize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLLLL}
+\toprule
+\textbf{config} & \textbf{samples} & \textbf{fixed-BDT 1 AUC} & \textbf{68\% CI} & \textbf{95\% CI} & \textbf{AUC(1) $-$ this, 68\% CI} & \textbf{mean score} & \textbf{frac > 0.5} & \textbf{KS vs real} \\
+\midrule
+config1 (real) & BDT 1, real test hits &  &  &  &  & 0.4225 & 0.3731 & 0 \\
+config1 (open) & BDT 1, open test hits & 0.6301 & [0.598, 0.665] & [0.560, 0.696] &  & 0.3179 & 0.2257 & 0.1753 \\
+config4 & open\_fm3d & 0.5953 & [0.562, 0.631] & [0.523, 0.665] & +0.0348 [0.031, 0.039] & 0.3459 & 0.2660 & 0.1300 \\
+config5 & open\_angle & 0.5923 & [0.559, 0.629] & [0.521, 0.661] & +0.0378 [0.034, 0.042] & 0.3480 & 0.2689 & 0.1238 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p3_scores.pdf}\caption{Part 3: BDT score P(real) distributions (log y). Left: BDT 1 on real, open (config 1), \texttt{open\_\allowbreak{}fm3d} (config 4) and \texttt{open\_\allowbreak{}angle} (config 5). Middle: BDT 2 on real and \texttt{open\_\allowbreak{}fm3d}. Right: BDT 3 on real and \texttt{open\_\allowbreak{}angle}.}\end{figure}
+Cross-check on the open side restricted to simulated-$\nu$ hits (BDT 1; truth \texttt{is\_\allowbreak{}sim\_\allowbreak{}nu = 1}):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLL}
+\toprule
+\textbf{version} & \textbf{AUC real vs open sim-$\nu$ hits} & \textbf{68\% CI} & \textbf{mean score} & \textbf{frac > 0.5} & \textbf{n hits} \\
+\midrule
+open & 0.6342 & [0.602, 0.669] & 0.3148 & 0.2232 & 87656 \\
+open\_fm3d & 0.5975 & [0.563, 0.633] & 0.3443 & 0.2657 & 87656 \\
+open\_angle & 0.5944 & [0.561, 0.630] & 0.3465 & 0.2687 & 87656 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\subsection{Per plane, importance, and position}
+Per-plane AUC (configurations 1 to 3, with 95\% CI):
+
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLL}
+\toprule
+\textbf{plane} & \textbf{config1 AUC [95\% CI]} & \textbf{config2 AUC [95\% CI]} & \textbf{config3 AUC [95\% CI]} \\
+\midrule
+U & 0.5607 [0.486, 0.635] & 0.5718 [0.501, 0.640] & 0.5430 [0.466, 0.619] \\
+V & 0.6029 [0.533, 0.682] & 0.5505 [0.435, 0.646] & 0.5546 [0.468, 0.637] \\
+Y & 0.6909 [0.593, 0.780] & 0.5994 [0.511, 0.702] & 0.5974 [0.508, 0.696] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Permutation importance (AUC drop when the feature is shuffled in the test part):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{BDT} & \textbf{base AUC} & \textbf{integral} & \textbf{rms} & \textbf{plane} & \textbf{wire} & \textbf{tick} \\
+\midrule
+1 & 0.6301 & $-$0.0127 & +0.0684 & +0.0185 & +0.0582 & +0.1029 \\
+2 & 0.5750 & $-$0.0022 & $-$0.0073 & +0.0085 & +0.0667 & +0.0928 \\
+3 & 0.5676 & $-$0.0020 & $-$0.0064 & +0.0030 & +0.0633 & +0.0854 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+BDT 1$^{\prime}$ (no \texttt{wire} or \texttt{tick}; \texttt{integral}, \texttt{rms}, \texttt{plane} only; uncorrected open data): AUC 0.5391, 95\% CI [0.473, 0.596].
+
+Readings (not tested further):
+
+\begin{itemize}
+\item Both corrections reduce the separation (0.630 $\rightarrow$ 0.575 and 0.568), and the fixed BDT 1 also scores the corrected open data as more real-like (mean score 0.318 $\rightarrow$ 0.346 and 0.348, KS 0.175 $\rightarrow$ 0.130 and 0.124). The two corrections give nearly the same result. The 95\% CIs of the three AUCs overlap; the paired AUC reductions exclude zero.
+\item After correction the BDT does not use \texttt{rms} (negative permutation importance); the remaining separation is carried by \texttt{tick} and \texttt{wire}. The \texttt{cosmic} control (0.504) is far below the \texttt{wcnu} AUCs of 0.57.
+\item The per-plane AUC drops on Y (0.691 $\rightarrow$ 0.599 and 0.597) and V (0.603 $\rightarrow$ 0.551 and 0.555); on U it goes 0.561 $\rightarrow$ 0.572 and 0.543. Per-plane 95\% CIs are about $\pm$0.07 to $\pm$0.11 and overlap.
+\item Dropping \texttt{wire} and \texttt{tick} (BDT 1$^{\prime}$, retrained) lowers the uncorrected AUC from 0.630 to 0.539, so a large part of BDT 1's separation needs the position features (topology, dead channels, energy spectrum), while \texttt{rms} also contributes (permutation +0.0684). BDT 1$^{\prime}$ was not trained on the corrected data.
+\end{itemize}
+\subsection{Width comparison (direct check)}
+Mean \texttt{rms} (ticks) of Wire-Cell $\nu$ hits per plane and drift bin (bins 0 to 5 as above) for real, open, \texttt{open\_\allowbreak{}fm3d} and \texttt{open\_\allowbreak{}angle}, with ratios to real. No per-cell uncertainties are in the output; the real-data cells hold 1,546 to 5,167 hits from only 70 events.
+
+\begin{center}\scriptsize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLLLL}
+\toprule
+\textbf{plane/bin} & \textbf{n real} & \textbf{real} & \textbf{open} & \textbf{fm3d} & \textbf{angle} & \textbf{open/real} & \textbf{fm3d/real} & \textbf{angle/real} \\
+\midrule
+U0 & 2595 & 3.687 & 3.725 & 3.700 & 3.765 & 1.010 & 1.004 & 1.021 \\
+U1 & 2186 & 4.154 & 4.235 & 4.061 & 4.181 & 1.019 & 0.978 & 1.007 \\
+U2 & 3005 & 4.318 & 4.448 & 4.141 & 4.287 & 1.030 & 0.959 & 0.993 \\
+U3 & 2914 & 4.475 & 4.710 & 4.302 & 4.451 & 1.052 & 0.961 & 0.995 \\
+U4 & 2399 & 4.991 & 4.990 & 4.474 & 4.642 & 1.000 & 0.896 & 0.930 \\
+U5 & 1718 & 4.784 & 5.114 & 4.548 & 4.702 & 1.069 & 0.951 & 0.983 \\
+V0 & 2781 & 3.873 & 3.788 & 3.778 & 3.511 & 0.978 & 0.976 & 0.907 \\
+V1 & 2718 & 3.760 & 4.204 & 4.123 & 3.817 & 1.118 & 1.096 & 1.015 \\
+V2 & 4130 & 3.725 & 4.543 & 4.355 & 4.081 & 1.220 & 1.169 & 1.096 \\
+V3 & 3574 & 4.068 & 4.868 & 4.597 & 4.309 & 1.197 & 1.130 & 1.059 \\
+V4 & 2897 & 4.625 & 4.894 & 4.635 & 4.312 & 1.058 & 1.002 & 0.932 \\
+V5 & 1546 & 4.593 & 5.185 & 4.880 & 4.498 & 1.129 & 1.063 & 0.979 \\
+Y0 & 2688 & 3.401 & 3.278 & 3.257 & 3.264 & 0.964 & 0.958 & 0.960 \\
+Y1 & 3932 & 3.429 & 3.737 & 3.591 & 3.615 & 1.090 & 1.047 & 1.054 \\
+Y2 & 5167 & 3.532 & 4.036 & 3.773 & 3.814 & 1.143 & 1.068 & 1.080 \\
+Y3 & 3797 & 4.058 & 4.414 & 4.057 & 4.089 & 1.088 & 1.000 & 1.008 \\
+Y4 & 3664 & 4.337 & 4.498 & 4.096 & 4.111 & 1.037 & 0.944 & 0.948 \\
+Y5 & 2482 & 4.293 & 4.758 & 4.320 & 4.287 & 1.108 & 1.006 & 0.998 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Derived from the table (mean over the 18 cells of |ratio $-$ 1|; mean signed ratio $-$ 1): open 0.079 (+0.073); \texttt{open\_\allowbreak{}fm3d} 0.054 (+0.012); \texttt{open\_\allowbreak{}angle} 0.040 ($-$0.002). By plane (mean |ratio $-$ 1| for open, \texttt{open\_\allowbreak{}fm3d}, \texttt{open\_\allowbreak{}angle}): U 0.030, 0.043, 0.021; V 0.124, 0.081, 0.059; Y 0.084, 0.037, 0.039. In U, \texttt{open\_\allowbreak{}fm3d} overshoots (mean ratio $-$ 1 = $-$0.042); in V, \texttt{open\_\allowbreak{}angle} is closer to real than \texttt{open\_\allowbreak{}fm3d}; in Y the two corrections agree.
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.92\linewidth,height=0.42\textheight,keepaspectratio]{/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p3_rms_vs_drift.pdf}\caption{Part 3: mean hit \texttt{rms} (ticks) of Wire-Cell $\nu$ hits against drift per plane: real, open, \texttt{open\_\allowbreak{}fm3d}, \texttt{open\_\allowbreak{}angle}.}\end{figure}
+\section{Caveats}
+\begin{itemize}
+\item \textbf{All corrections act on simulated-$\nu$ hits only.} Cosmic hits in the overlay are real data and are never changed.
+\item \textbf{The light corrections act on all ophits of flash events} (simulated ophits are not labelled), as in rounds 1 to 3.
+\item \textbf{The slope comes from a 1.5 cm neighbourhood that includes hits from other tracks.} Near vertices and in dense cosmic regions it is a mixture; 10.9\% of $\nu$ hits have too few neighbours and get only the along-drift term. The slope-class tables above show how the factor depends on it.
+\item \textbf{The real-data sample is small.} 1,041 beam-on events in the dump, of which 70 have WC $\nu$ hits and 25 are in the test part. The \texttt{wcnu} AUCs carry event-bootstrap SDs of about 0.034. One training seed only; the validation loss shows the BDTs overfit to training events (section 4.1).
+\item \textbf{Wire-Cell selection efficiency may differ between real data and overlay,} which affects the \texttt{wcnu} comparison. The open-side WC $\nu$ selection also contains some non-$\nu$ hits (5.0\% of open test hits are not simulated-$\nu$).
+\item \textbf{A BDT can separate samples by topology} through \texttt{wire} and \texttt{tick} (energy spectrum, dead channels), not only by hit shape. The \texttt{cosmic} control and the no-position ablation bound this, but the ablation was run on the uncorrected data only.
+\item \textbf{Round-3 models used the old tables} (plan item 0.11). The round-3 \texttt{d\_\allowbreak{}real} domain contains the old \texttt{F\_\allowbreak{}MEAS\_\allowbreak{}3D} and the old \texttt{l\_\allowbreak{}comb80}, so the round-3 cross-domain backbones were trained in a domain that differs slightly from the bug-fixed one. They were not retrained. For scale, the inference-only change in the all-planes width $\Delta$ T1 from the bug fix is $-$0.0300 (CL) and $-$0.0025 (C + XF), and the change in \texttt{l\_\allowbreak{}comb80} T1 $\Delta$ is 0.0000 (CL) and +0.0002 (C + XF) (section 2).
+\item \textbf{Round-3 results are not re-derived.} \texttt{w\_\allowbreak{}angle} was not run on the round-3 downstream models (\texttt{EXTRA\_\allowbreak{}R3=0}).
+\item \textbf{The T5 target test} was not run with the new light factors (\texttt{T5=0}).
+\item \textbf{Inference runs in bf16}, as in rounds 2 and 3.
+\item \textbf{\texttt{d < 0} is clamped to 0} and negative excess broadens the hit (plan choices; section 1.2).
+\end{itemize}
+\section{Reproduction checks}
+\textbf{Stage 0 (smoke gates).} Gate 2 passed on 512 smoke events (CL: nominal 0.91281 vs 0.91277 and old \texttt{w\_\allowbreak{}meas3d} 0.58777 vs 0.58810, on the same 261 events; C + XF: 0.85183 vs 0.85197 and 0.80952 vs 0.80914; tolerance 1 $\times$ 10\^{}-3). Gate 3 checked the PE-ratio definitions of the new light variants.
+
+\textbf{Full run.} Stage 2 wrote \texttt{part1/\allowbreak{}gate\_\allowbreak{}full.txt} (60 PASS lines for the 6 runs, ending with ``FULL CHECKS PASSED''); the stage-2 log shows only its last lines (C + XF seed 2, light variants). I redid the comparison from the \texttt{metrics.json} files for all 6 runs: the full-run nominal, old \texttt{w\_\allowbreak{}meas3d}, old \texttt{l\_\allowbreak{}slow} and old \texttt{l\_\allowbreak{}comb80} scores against \texttt{a1r2/\allowbreak{}full} (nominal, \texttt{w\_\allowbreak{}meas3d}) and \texttt{a1l1/\allowbreak{}full} (nominal, \texttt{l\_\allowbreak{}slow}, \texttt{l\_\allowbreak{}comb80}). Differences (full run $-$ reference) are in units of 10\^{}-5; tolerances are 0.002 in T1 (200) and 0.001 in T2 (100).
+
+T1 (charge-weighted, in-run score):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLL}
+\toprule
+\textbf{run} & \textbf{nominal vs a1r2} & \textbf{\texttt{w\_\allowbreak{}meas3d} vs a1r2} & \textbf{nominal vs a1l1} & \textbf{\texttt{l\_\allowbreak{}slow} vs a1l1} & \textbf{\texttt{l\_\allowbreak{}comb80} vs a1l1} \\
+\midrule
+CL s0 & $-$0.7 & $-$0.9 & $-$1.8 & $-$1.4 & $-$2.2 \\
+CL s1 & $-$0.2 & +2.7 & $-$1.5 & +0.8 & +1.0 \\
+CL s2 & +1.4 & $-$0.2 & $-$0.2 & +1.2 & +0.5 \\
+C + XF s0 & +1.1 & +1.6 & $-$2.2 & $-$4.2 & +1.7 \\
+C + XF s1 & +1.7 & +2.9 & +5.6 & +1.5 & +2.0 \\
+C + XF s2 & $-$0.2 & $-$3.8 & $-$7.5 & $-$5.8 & $-$3.1 \\
+\textbf{max abs} & \textbf{1.7} & \textbf{3.8} & \textbf{7.5} & \textbf{5.8} & \textbf{3.1} \\
+tolerance & 200 & 200 & 200 & 200 & 200 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+T2 (all events):
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLL}
+\toprule
+\textbf{run} & \textbf{nominal vs a1r2} & \textbf{\texttt{w\_\allowbreak{}meas3d} vs a1r2} & \textbf{nominal vs a1l1} & \textbf{\texttt{l\_\allowbreak{}slow} vs a1l1} & \textbf{\texttt{l\_\allowbreak{}comb80} vs a1l1} \\
+\midrule
+CL s0 & $-$0.7 & +2.1 & +0.9 & $-$1.2 & $-$0.9 \\
+CL s1 & +1.8 & +4.7 & +3.2 & $-$0.3 & $-$1.3 \\
+CL s2 & $-$0.7 & $-$2.1 & $-$0.1 & +0.2 & +1.4 \\
+C + XF s0 & $-$0.9 & +0.6 & $-$2.4 & +1.9 & $-$0.5 \\
+C + XF s1 & +0.2 & $-$0.1 & $-$1.5 & $-$2.3 & $-$2.5 \\
+C + XF s2 & $-$0.2 & $-$0.2 & +0.4 & $-$1.3 & +0.8 \\
+\textbf{max abs} & \textbf{1.8} & \textbf{4.7} & \textbf{3.2} & \textbf{2.3} & \textbf{2.5} \\
+tolerance & 100 & 100 & 100 & 100 & 100 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+All 60 values are inside the tolerances (largest: 7 $\times$ 10\^{}-5 in T1, 5 $\times$ 10\^{}-5 in T2). Not checked: the new variants have no earlier values to reproduce, and the full-run PE ratios were not compared with the definitions by a separate script (only the smoke run was, in gate 3).
+
+\section{Compute ledger}
+Polaris, account \texttt{LArTPC\_\allowbreak{}FM}; all three stages ran in the preemptable queue (the plan expected \texttt{debug} for stages 0 and 2). Walltimes are \texttt{resources\_\allowbreak{}used.walltime} from PBS; node-hours = nodes $\times$ walltime. Queue wait = start $-$ queue time.
+
+\begin{center}\footnotesize
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLLLLL}
+\toprule
+\textbf{Stage} & \textbf{Job} & \textbf{Nodes} & \textbf{Walltime} & \textbf{Node-hours} & \textbf{Queue wait (h)} & \textbf{Work} \\
+\midrule
+0 & 7904345 & 1 & 00:02:04 & 0.03 & 9.9 & tests, smoke evals, gates 1--6 \\
+1 & 7905232 & 2 & 00:38:34 & 1.29 & 40.8 & 6 evaluations (10 workers each), BDT dump on CPU \\
+2 & 7911982 & 1 & 00:03:45 & 0.06 & 8.5 & BDTs, full reproduction checks, summaries, figures \\
+ &  &  & \textbf{total} & \textbf{$\approx$ 1.38} &  &  \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The plan expected about 4 node-hours (6 maximum). Stage 1: each evaluation took 36.6 to 38.4 minutes (CL seed 0: 37.8 min; per pass at 10 workers, nominal 256 s, an old-table width variant 64 s, \texttt{w\_\allowbreak{}angle} 184 s), so the 6 evaluations ran in parallel and all finished by 06:50 after the 06:11 start. The BDT dump took 5 to 7 s per sample, and the BDTs about 40 s. From first submission (2026-12-01 03:27) to completion (2026-12-03 15:24) the chain took about 59.9 h, almost all of it queue wait. \texttt{a1r4/\allowbreak{}STATUS} has the per-stage timestamps.
+
+Not run: \texttt{EXTRA\_\allowbreak{}R3} (round-3 models with \texttt{w\_\allowbreak{}angle}), \texttt{T5}, extra BDT seeds.
+
+\appendix
+\section{Per-seed bootstrap 95\% CIs of the $\Delta$}
+$\Delta$ vs nominal in each run with the bootstrap 95\% CI over test events (1,000 resamples), T1 charge-weighted then T2 (all events). Seeds 0, 1, 2.
+
+\subsection{qlfm-M CL, T1 charge-weighted}
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLL}
+\toprule
+\textbf{variant} & \textbf{seed 0} & \textbf{seed 1} & \textbf{seed 2} \\
+\midrule
+\texttt{w\_\allowbreak{}meas3d} & $-$0.2702 [$-$0.2771, $-$0.2630] & $-$0.2902 [$-$0.2973, $-$0.2824] & $-$0.3028 [$-$0.3105, $-$0.2947] \\
+\texttt{w\_\allowbreak{}meas3dv2} & $-$0.2973 [$-$0.3047, $-$0.2898] & $-$0.3193 [$-$0.3271, $-$0.3113] & $-$0.3365 [$-$0.3445, $-$0.3281] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}Y} & $-$0.1747 [$-$0.1796, $-$0.1696] & $-$0.1873 [$-$0.1926, $-$0.1818] & $-$0.2106 [$-$0.2165, $-$0.2046] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}UV} & $-$0.0834 [$-$0.0856, $-$0.0812] & $-$0.0782 [$-$0.0803, $-$0.0762] & $-$0.0767 [$-$0.0789, $-$0.0748] \\
+\texttt{w\_\allowbreak{}angle} & $-$0.3560 [$-$0.3631, $-$0.3482] & $-$0.3629 [$-$0.3700, $-$0.3552] & $-$0.3719 [$-$0.3796, $-$0.3636] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}L} & $-$0.2009 [$-$0.2067, $-$0.1954] & $-$0.2044 [$-$0.2096, $-$0.1987] & $-$0.2143 [$-$0.2199, $-$0.2086] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}Y} & $-$0.1423 [$-$0.1466, $-$0.1380] & $-$0.1474 [$-$0.1515, $-$0.1430] & $-$0.1624 [$-$0.1672, $-$0.1577] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}UV} & $-$0.1313 [$-$0.1337, $-$0.1288] & $-$0.1262 [$-$0.1286, $-$0.1239] & $-$0.1212 [$-$0.1236, $-$0.1190] \\
+\texttt{l\_\allowbreak{}slow} & $-$0.0003 [$-$0.0004, $-$0.0002] & $-$0.0003 [$-$0.0004, $-$0.0002] & $-$0.0003 [$-$0.0004, $-$0.0002] \\
+\texttt{l\_\allowbreak{}slow\_\allowbreak{}v2} & $-$0.0003 [$-$0.0004, $-$0.0002] & $-$0.0002 [$-$0.0003, $-$0.0001] & $-$0.0003 [$-$0.0004, $-$0.0002] \\
+\texttt{l\_\allowbreak{}comb80} & $-$0.0012 [$-$0.0014, $-$0.0010] & $-$0.0010 [$-$0.0012, $-$0.0008] & $-$0.0009 [$-$0.0011, $-$0.0007] \\
+\texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} & $-$0.0012 [$-$0.0014, $-$0.0009] & $-$0.0010 [$-$0.0012, $-$0.0007] & $-$0.0009 [$-$0.0011, $-$0.0007] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\subsection{qlfm-M CL, T2 all events}
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLL}
+\toprule
+\textbf{variant} & \textbf{seed 0} & \textbf{seed 1} & \textbf{seed 2} \\
+\midrule
+\texttt{w\_\allowbreak{}meas3d} & $-$0.0495 [$-$0.0546, $-$0.0450] & $-$0.0646 [$-$0.0697, $-$0.0590] & $-$0.0521 [$-$0.0571, $-$0.0474] \\
+\texttt{w\_\allowbreak{}meas3dv2} & $-$0.0568 [$-$0.0621, $-$0.0520] & $-$0.0745 [$-$0.0803, $-$0.0684] & $-$0.0608 [$-$0.0661, $-$0.0557] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}Y} & $-$0.0190 [$-$0.0215, $-$0.0166] & $-$0.0351 [$-$0.0388, $-$0.0316] & $-$0.0256 [$-$0.0286, $-$0.0228] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}UV} & $-$0.0016 [$-$0.0023, $-$0.0009] & $-$0.0031 [$-$0.0041, $-$0.0022] & $-$0.0012 [$-$0.0018, $-$0.0008] \\
+\texttt{w\_\allowbreak{}angle} & $-$0.0573 [$-$0.0627, $-$0.0522] & $-$0.0756 [$-$0.0816, $-$0.0693] & $-$0.0573 [$-$0.0628, $-$0.0525] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}L} & $-$0.0259 [$-$0.0293, $-$0.0226] & $-$0.0373 [$-$0.0412, $-$0.0336] & $-$0.0264 [$-$0.0296, $-$0.0236] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}Y} & $-$0.0136 [$-$0.0157, $-$0.0117] & $-$0.0258 [$-$0.0287, $-$0.0229] & $-$0.0184 [$-$0.0208, $-$0.0161] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}UV} & $-$0.0031 [$-$0.0039, $-$0.0023] & $-$0.0072 [$-$0.0086, $-$0.0058] & $-$0.0035 [$-$0.0044, $-$0.0028] \\
+\texttt{l\_\allowbreak{}slow} & +0.0004 [+0.0001, +0.0008] & $-$0.0001 [$-$0.0003, +0.0001] & +0.0002 [+0.0000, +0.0003] \\
+\texttt{l\_\allowbreak{}slow\_\allowbreak{}v2} & +0.0003 [+0.0000, +0.0008] & $-$0.0001 [$-$0.0003, +0.0001] & +0.0001 [+0.0000, +0.0003] \\
+\texttt{l\_\allowbreak{}comb80} & +0.0004 [+0.0000, +0.0009] & $-$0.0002 [$-$0.0006, +0.0002] & +0.0002 [$-$0.0001, +0.0004] \\
+\texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} & +0.0004 [+0.0000, +0.0009] & $-$0.0002 [$-$0.0006, +0.0002] & +0.0002 [$-$0.0001, +0.0004] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\subsection{qlfm-M C + XF, T1 charge-weighted}
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLL}
+\toprule
+\textbf{variant} & \textbf{seed 0} & \textbf{seed 1} & \textbf{seed 2} \\
+\midrule
+\texttt{w\_\allowbreak{}meas3d} & $-$0.0402 [$-$0.0418, $-$0.0387] & $-$0.0343 [$-$0.0358, $-$0.0328] & $-$0.0381 [$-$0.0396, $-$0.0366] \\
+\texttt{w\_\allowbreak{}meas3dv2} & $-$0.0427 [$-$0.0444, $-$0.0411] & $-$0.0368 [$-$0.0383, $-$0.0352] & $-$0.0408 [$-$0.0424, $-$0.0392] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}Y} & $-$0.0271 [$-$0.0284, $-$0.0260] & $-$0.0239 [$-$0.0250, $-$0.0228] & $-$0.0268 [$-$0.0280, $-$0.0256] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}UV} & $-$0.0150 [$-$0.0157, $-$0.0143] & $-$0.0135 [$-$0.0142, $-$0.0129] & $-$0.0139 [$-$0.0147, $-$0.0129] \\
+\texttt{w\_\allowbreak{}angle} & $-$0.0584 [$-$0.0604, $-$0.0565] & $-$0.0514 [$-$0.0533, $-$0.0496] & $-$0.0564 [$-$0.0583, $-$0.0545] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}L} & $-$0.0213 [$-$0.0223, $-$0.0204] & $-$0.0186 [$-$0.0196, $-$0.0177] & $-$0.0197 [$-$0.0206, $-$0.0188] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}Y} & $-$0.0267 [$-$0.0279, $-$0.0256] & $-$0.0235 [$-$0.0245, $-$0.0224] & $-$0.0268 [$-$0.0279, $-$0.0257] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}UV} & $-$0.0294 [$-$0.0304, $-$0.0284] & $-$0.0285 [$-$0.0296, $-$0.0274] & $-$0.0287 [$-$0.0298, $-$0.0277] \\
+\texttt{l\_\allowbreak{}slow} & $-$0.0039 [$-$0.0043, $-$0.0035] & $-$0.0033 [$-$0.0038, $-$0.0029] & $-$0.0033 [$-$0.0037, $-$0.0028] \\
+\texttt{l\_\allowbreak{}slow\_\allowbreak{}v2} & $-$0.0037 [$-$0.0041, $-$0.0033] & $-$0.0032 [$-$0.0037, $-$0.0028] & $-$0.0031 [$-$0.0034, $-$0.0027] \\
+\texttt{l\_\allowbreak{}comb80} & $-$0.0098 [$-$0.0106, $-$0.0091] & $-$0.0097 [$-$0.0105, $-$0.0089] & $-$0.0101 [$-$0.0110, $-$0.0092] \\
+\texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} & $-$0.0097 [$-$0.0104, $-$0.0089] & $-$0.0095 [$-$0.0103, $-$0.0087] & $-$0.0099 [$-$0.0107, $-$0.0090] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\subsection{qlfm-M C + XF, T2 all events}
+\begin{center}\small
+\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{LLLL}
+\toprule
+\textbf{variant} & \textbf{seed 0} & \textbf{seed 1} & \textbf{seed 2} \\
+\midrule
+\texttt{w\_\allowbreak{}meas3d} & $-$0.0033 [$-$0.0040, $-$0.0027] & $-$0.0034 [$-$0.0040, $-$0.0028] & $-$0.0038 [$-$0.0046, $-$0.0031] \\
+\texttt{w\_\allowbreak{}meas3dv2} & $-$0.0035 [$-$0.0043, $-$0.0029] & $-$0.0035 [$-$0.0042, $-$0.0029] & $-$0.0040 [$-$0.0048, $-$0.0033] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}Y} & $-$0.0022 [$-$0.0027, $-$0.0017] & $-$0.0021 [$-$0.0025, $-$0.0017] & $-$0.0027 [$-$0.0033, $-$0.0021] \\
+\texttt{w\_\allowbreak{}meas3dv2\_\allowbreak{}UV} & $-$0.0007 [$-$0.0009, $-$0.0004] & $-$0.0010 [$-$0.0013, $-$0.0007] & $-$0.0007 [$-$0.0009, $-$0.0005] \\
+\texttt{w\_\allowbreak{}angle} & $-$0.0044 [$-$0.0053, $-$0.0036] & $-$0.0044 [$-$0.0051, $-$0.0036] & $-$0.0049 [$-$0.0057, $-$0.0040] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}L} & $-$0.0021 [$-$0.0026, $-$0.0017] & $-$0.0022 [$-$0.0027, $-$0.0018] & $-$0.0024 [$-$0.0030, $-$0.0019] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}Y} & $-$0.0020 [$-$0.0025, $-$0.0016] & $-$0.0019 [$-$0.0023, $-$0.0016] & $-$0.0027 [$-$0.0032, $-$0.0021] \\
+\texttt{w\_\allowbreak{}angle\_\allowbreak{}UV} & $-$0.0013 [$-$0.0017, $-$0.0010] & $-$0.0015 [$-$0.0019, $-$0.0012] & $-$0.0013 [$-$0.0016, $-$0.0010] \\
+\texttt{l\_\allowbreak{}slow} & +0.0003 [+0.0000, +0.0006] & +0.0002 [$-$0.0000, +0.0005] & +0.0002 [$-$0.0000, +0.0005] \\
+\texttt{l\_\allowbreak{}slow\_\allowbreak{}v2} & +0.0003 [+0.0000, +0.0005] & +0.0002 [$-$0.0000, +0.0005] & +0.0002 [$-$0.0000, +0.0005] \\
+\texttt{l\_\allowbreak{}comb80} & $-$0.0000 [$-$0.0005, +0.0005] & $-$0.0000 [$-$0.0005, +0.0005] & $-$0.0002 [$-$0.0007, +0.0003] \\
+\texttt{l\_\allowbreak{}comb80\_\allowbreak{}v2} & $-$0.0000 [$-$0.0005, +0.0005] & +0.0000 [$-$0.0004, +0.0005] & $-$0.0001 [$-$0.0006, +0.0003] \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\end{document}

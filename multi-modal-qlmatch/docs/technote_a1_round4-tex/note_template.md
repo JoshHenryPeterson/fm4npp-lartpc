@@ -1,0 +1,419 @@
+# Tech note: A1 data/sim robustness, round 4 (bug-fixed corrections, angle-dependent width, data/corrected-MC BDTs)
+
+Date: 2026-12-03. Inference only (Parts 1 and 2); Part 3 trains boosted decision trees on CPU. No models were trained.
+
+Plans:
+- `docs/a1_check_round_4_preplan.md` (requests)
+- `docs/a1_check_round_4_plan.md` (implementation plan)
+
+Raw outputs: `fm4npp-lartpc-work/a1r4/`
+- `part1/summary.{md,json}`, `part1/gate_full.txt` (Part 1)
+- `part2/summary.{md,json}` (Part 2)
+- `bdt/{wcnu,cosmic}/summary.md`, `metrics.json`, `bdt/hits_*.npz`, `bdt/splits.npz` (Part 3)
+- `eval/<run>/metrics.json` (per-run evaluation outputs), `figures/`, `STATUS`, `logs/`
+
+## Summary
+
+**Part 1: bug-fixed corrections (inference only, 6 existing models, 3 seeds each).** Δ is relative to the nominal pass of the same job; old = round-2 tables rerun in this round, new = bug-fixed tables.
+- **The bug-fixed width table is slightly harsher.**
+  - **CL:** T1 charge-weighted Δ −0.2877 → **−0.3177** (new − old −0.0300 ± 0.0034); T2 (all events) Δ −0.0554 → **−0.0640** (−0.0086 ± 0.0012).
+  - **C + XF:** T1 Δ −0.0375 → **−0.0401** (−0.0025 ± 0.0001); T2 Δ −0.0035 → **−0.0037** (−0.0002 ± 0.0000).
+- **The change comes from the collection plane.** CL with Y only: Δ T1 −0.1680 → **−0.1909** (new − old −0.0229 ± 0.0024); with U and V only: −0.0799 → −0.0794 (+0.0005). In the table, the Y factors fall by 0.006 to 0.010 in drift bins 1 to 4 and rise by 0.004 in bin 5; V changes by at most 0.003 and U by at most 0.005.
+- **The bug-fixed slow-light factors change nothing that is visible.** `l_comb80` T1 Δ: CL −0.0010 → −0.0010; C + XF −0.0099 → **−0.0097** (+0.0002 ± 0.0000). T2 Δ changes by 0.0001 or less (all and bright events). `l_tail` was not rerun (its factor 0.37 is unchanged).
+- **Reproduction.** All 60 comparisons of nominal, old `w_meas3d`, old `l_slow` and old `l_comb80` against `a1r2/full` and `a1l1/full` agree to ≤ 0.00007 (tolerances 0.002 in T1, 0.001 in T2).
+
+**Part 2: angle- and drift-dependent width correction `w_angle`.**
+- **`w_angle` is harsher than the bug-fixed `F_MEAS_3D` for both models in T1, and about equal in T2.**
+  - **CL:** T1 Δ **−0.3636 ± 0.0080** against −0.3177 ± 0.0196 for `w_meas3dv2` (paired difference −0.0459 ± 0.0118); T2 Δ −0.0634 against −0.0640 (paired +0.0006 ± 0.0025).
+  - **C + XF:** T1 Δ **−0.0554 ± 0.0036** against −0.0401 ± 0.0030 (paired −0.0153 ± 0.0006); T2 Δ −0.0046 against −0.0037.
+- **The V plane carries the difference.** CL per-plane T1 Δ for `w_angle` against `w_meas3dv2`: U −0.3120 vs −0.3493, V **−0.4317** vs −0.2839, Y −0.3518 vs −0.3224. C + XF: U −0.0380 vs −0.0486, V **−0.0842** vs −0.0291, Y −0.0461 vs −0.0427.
+- **The along-drift term alone** (`w_angle_L`, k = 0) costs CL −0.2065 and C + XF −0.0199 in T1; the slope-dependent term accounts for the rest.
+- **Agreement of the mean correction with `F_MEAS_3D_V2`.** Mean `w_angle` factor minus table value, over the six drift bins: Y −0.014 to +0.010; U +0.013 to +0.036; V **−0.092 to −0.069**. At the cathode bin the V difference is −0.085 (inside the ±0.10 soft check).
+
+**Part 3: data / corrected-MC classification (Wire-Cell ν hits, one training seed).**
+- **AUC, real vs open:** config 1 (uncorrected) **0.630** (95% CI 0.560 to 0.696); config 2 (`F_MEAS_3D`-corrected) **0.575** (0.508 to 0.645); config 3 (angle-corrected) **0.568** (0.503 to 0.636). The paired reductions are +0.055 (95% CI 0.012 to 0.096) and +0.063 (0.025 to 0.096).
+- **The control is at the floor:** real `ext` against non-ν overlay hits gives AUC 0.504 (95% CI 0.497 to 0.511).
+- **Corrections move the open data towards real along BDT 1's direction.** BDT 1 AUC against the real test hits: 0.630 (open), 0.595 (`open_fm3d`), 0.592 (`open_angle`). The mean score is 0.318 (open), 0.346, 0.348, against 0.422 for real.
+- **The remaining separation does not use the width.** Permutation importance of `rms` is −0.0073 (BDT 2) and −0.0064 (BDT 3), against +0.0684 in BDT 1; `tick` and `wire` carry it. The no-position BDT 1′ (uncorrected) gives AUC 0.539.
+- **The real test set is small:** 25 beam-on events (70 of 1,041 beam-on events have a Wire-Cell ν hit). The two correction methods are not separated by this test (AUC 0.575 vs 0.568, bootstrap SD about 0.034). The rule for extra training seeds was not met (AUC differences are 2.6 and 3.4 times their bootstrap SD), so one seed was run.
+
+## 1. Setup
+
+- **Models:** the 6 existing multi-task models used in rounds 2 and 3: qlfm-M CL and qlfm-M C + XF, `finetune/f0.01`, seeds 0, 1, 2 (`neutrinoGPU/yuhw/fm4npp-lartpc-work/s3/mt/qlfm_M_{CL,C_xf}/finetune/f0.01_s{0,1,2}`). Not retrained.
+- **Test events:** T1 uses 10,000 events, T2 uses 6,568 events, of which 4,673 are bright (same in all 6 runs).
+- **Evaluation command** (one job per model; Part 1 and Part 2 variants share one nominal pass):
+
+```
+python -m qlfm.eval_perturb --run <model>/finetune/f0.01_s<seed> --tasks hit,evt_nu \
+  --variants w_meas3d,w_meas3dv2,w_meas3dv2_Y,w_meas3dv2_UV,w_angle,w_angle_L,w_angle_Y,w_angle_UV,\
+l_slow,l_slow_v2,l_comb80,l_comb80_v2 \
+  --save-preds nominal,w_meas3dv2,w_meas3dv2_Y,w_meas3dv2_UV,w_angle,w_angle_Y,w_angle_UV,\
+l_comb80_v2 \
+  --n-boot 1000 --workers 10 --out a1r4/eval/<run>
+```
+
+- **Metrics:** as in rounds 2 and 3.
+  - **T1:** ν/cosmic hit F1, charge-weighted (in-run score) and per-event median (paper definition, from saved predictions).
+  - **T2:** ν-event AUC, all events and the bright subset (native 3–6 µs PE ≥ 200).
+- **Uncertainties:** mean ± seed SD (ddof = 1) over 3 seeds. Per-seed bootstrap 95% CIs (1,000 resamples of events) are in Appendix A. Part 3 has one training seed; its CIs are event bootstraps (1,000 resamples, hits kept with their event).
+- **Old and new tables.** The old tables are kept so that round-2 and round-3 results keep their meaning. The new ones are added as new names (suffix `v2`).
+
+### 1.1 Variants
+
+Width factors at the six drift-bin centres (ticks from the anode: 388, 1165, 1941, 2718, 3494, 4271). Factors multiply `hit_rms` of simulated-ν hits only.
+
+| Plane | `F_MEAS_3D` (old, round 2) | `F_MEAS_3D_V2` (`meas3dv2`, new) |
+|---|---|---|
+| Y | 1.000, 0.967, 0.941, 0.926, 0.915, 0.903 | 1.000, 0.961, 0.931, 0.917, 0.906, 0.907 |
+| V | 1.000, 0.980, 0.954, 0.938, 0.942, 0.941 | 1.000, 0.982, 0.954, 0.938, 0.943, 0.938 |
+| U | 1.000, 0.960, 0.922, 0.907, 0.892, 0.880 | 1.000, 0.957, 0.926, 0.909, 0.887, 0.885 |
+
+The new Y table is not monotonic (0.906 → 0.907 in the last bin).
+
+Slow-light factors (real/sim, applied to all ophits of flash events), by dt = t − t_b window:
+
+| P_b class | dt window (µs) | `slow` (old) | `slow_v2` (new) |
+|---|---|---|---|
+| < 600 PE | 0.5–1.0, 1.0–1.5, 1.5–2.0, 2.0–3.0 | 0.83, 0.65, 0.61, 0.64 | 0.95, 0.61, 0.59, 0.64 |
+| ≥ 600 PE | 0.5–1.0, 1.0–1.5, 1.5–2.0, 2.0–3.0 | 0.82, 0.63, 0.48, 0.45 | 0.99, 0.56, 0.42, 0.46 |
+
+The late-light factor (`tail`: 0.37 for dt ≥ 8 µs and P_b ≥ 600 PE) already equals the preplan value, so `l_tail` is not rerun.
+
+| Variant | Definition |
+|---|---|
+| `w_meas3d` | old table, all planes (reproduction) |
+| `w_meas3dv2`, `w_meas3dv2_Y`, `w_meas3dv2_UV` | new table on all planes, on Y only, on U and V only |
+| `w_angle` | angle- and drift-dependent correction, all planes (section 1.2) |
+| `w_angle_L` | same with k forced to 0 (along-drift term only) |
+| `w_angle_Y`, `w_angle_UV` | `w_angle` on Y only, on U and V only |
+| `l_slow`, `l_comb80` | old slow factors (reproduction); `l_comb80` = `scale80` + `slow` + `tail` |
+| `l_slow_v2`, `l_comb80_v2` | new slow factors; `l_comb80_v2` = `scale80` + `slow_v2` + `tail` |
+
+### 1.2 Angle correction
+
+For a simulated-ν hit with width `rms` (ticks), drift `d = max(tick − 830, 0)` (ticks) and plane p:
+
+```
+k      = where(isfinite(s), 1 / max(|s|, 0.5)**2, 0)
+dk     = d / 1000
+excess = dL0[p] + dL1[p]*dk + k*(dT0[p] + dT1[p]*dk)            # ticks^2
+rms_new = sqrt(max(rms**2 - excess, 0.25*rms**2))                # floor: rms_new >= rms/2
+```
+
+| Plane | dL0 | dL1 | dT0 | dT1 |
+|---|---|---|---|---|
+| U | −0.486 | +0.301 | −0.380 | +1.230 |
+| V | +1.024 | +0.425 | +0.899 | +1.065 |
+| Y | −0.286 | +0.698 | −0.219 | +1.041 |
+
+Local slope `s`:
+- The neighbourhood set is all hits on the same plane of the same event with finite `rms` and 0 < integral < 10^6, whether ν or cosmic.
+- Positions are wire × 0.3 cm and tick × 0.0549 cm. Neighbours are the set members within 1.5 cm, including the hit itself if it is in the set.
+- With fewer than 5 neighbours, s is undefined (NaN), so k = 0 and only the along-drift term applies.
+- Otherwise s = min(|e_w / e_d|, 50) for the principal axis (e_w, e_d) of the unweighted 2 × 2 covariance of the neighbour positions (s = 50 if e_d = 0).
+- Choices not fixed by the preplan: the covariance is unweighted; d is clamped at 0; negative excess broadens the hit (kept as written); a ν hit with non-finite `rms` is unchanged.
+
+Units: `d` and `rms` are in ticks, so the deltas are in ticks². Check (Y, cathode, k = 0, rms = 4 ticks): excess 2.69 ticks², width factor 0.91, which matches the Y table at the cathode (0.907).
+
+### 1.3 Acceptance gates (stage 0, job 7904345, 1 node)
+
+| Gate | Outcome |
+|---|---|
+| 1. unit tests | passed (log: 23 passed in 6.9 s) |
+| 2. width reproduction (smoke, 512 events, 1 CL and 1 C + XF model) | passed: nominal and old `w_meas3d` T1 within 4 × 10^-4 of round 2 on the same 261 events (tolerance 1 × 10^-3) |
+| 3. light | passed: PE ratios of `l_slow_v2` and `l_comb80_v2` equal the definitions; outer windows of `l_slow` and `l_comb80` unchanged |
+| 4. angle correction | passed: diagnostics reported; soft check passed (cathode bin, smoke, mean `w_angle` factor against the table: U 0.923 vs 0.885, V 0.851 vs 0.938, Y 0.898 vs 0.907). The production-vs-reference slope check on 20 events is not in the logs I read. **Eval slowdown with slopes 2.69× (6 s vs 2 s per pass), above the 1.5× limit (warning), so stage 1 used `--workers 10`** (the smoke used 7) |
+| 5. BDT dump smoke (20 events per sample) | passed: columns, equal lengths, real-data widths unchanged, corrected widths differ only on simulated-ν hits, no subrun shared between parts; truth `is_sim_nu` differs from `wc_nu` as intended |
+| 6. `qsub`/`qdel` from a compute node | ok |
+
+`GATE_OK` was written on 2026-12-01 13:22.
+
+## 2. Part 1: bug-fixed corrections
+
+### 2.1 Width (Δ vs nominal; nominal row = absolute score)
+
+Mean ± seed SD over 3 seeds. Rows `w_meas3d` use the old table (rerun here), `w_meas3dv2*` the new one. (The old → new tables below use the stored per-run Δ, so a seed SD can differ from this table in the fourth decimal.)
+
+**qlfm-M CL**
+
+{{P1_WIDTH_CL}}
+
+{{P1_NEWOLD_CL}}
+
+**qlfm-M C + XF**
+
+{{P1_WIDTH_C_xf}}
+
+{{P1_NEWOLD_C_xf}}
+
+Old → new for the plane subsets. The old Y-only and U,V-only values are the round-2 values from `a1r2/full` (T1 charge-weighted and T2 all events; those runs have no bright-subset entry for these variants). Mean ± seed SD of the Δ; the "new − old" columns are paired per seed.
+
+**qlfm-M CL**
+
+{{P1_OLDNEW_CL}}
+
+**qlfm-M C + XF**
+
+{{P1_OLDNEW_C_xf}}
+
+Reading: the new − old change is almost all in the Y-only variant. The U and V table values hardly changed (U by at most 0.005, V by at most 0.003).
+
+![Part 1: width test, T1 (charge-weighted, left) and T2 (all events, right) Δ vs nominal, old (grey) and bug-fixed (colour) table. Old bars are shown only for all planes (this round's rerun). Mean over 3 seeds; error bars = seed SD.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p1_width.pdf)
+
+### 2.2 Per-plane T1 (Δ vs nominal on the plane)
+
+Charge-weighted (in-run) and per-event median, bug-fixed table. Subsets: all planes, Y only, U and V only.
+
+**qlfm-M CL**
+
+{{P1_PLANE_CL}}
+
+**qlfm-M C + XF**
+
+{{P1_PLANE_C_xf}}
+
+Old → new per-plane Δ for the all-planes variant (old from `a1r2/full`; charge-weighted from the in-run per-plane scores, per-event median from `t1_npz.json`):
+
+**qlfm-M CL**
+
+{{P1_PPEVT_CL}}
+
+**qlfm-M C + XF**
+
+{{P1_PPEVT_C_xf}}
+
+![Part 1: per-plane T1 (charge-weighted) Δ vs nominal on the same plane, bug-fixed table: Y only, U and V only, all planes. Mean over 3 seeds; error bars = seed SD.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p1_width_plane.pdf)
+
+### 2.3 Light
+
+Δ vs nominal; nominal row = absolute score. `l_slow` and `l_comb80` use the old slow factors (rerun), `*_v2` the new ones. `l_tail` is not rerun; its round-2 row is quoted from `a1l1/full` below each table.
+
+**qlfm-M CL**
+
+{{P1_LIGHT_CL}}
+
+{{P1_LIGHTNOTES_CL}}
+
+**qlfm-M C + XF**
+
+{{P1_LIGHT_C_xf}}
+
+{{P1_LIGHTNOTES_C_xf}}
+
+T2 by native P_b class (Δ vs nominal), CL:
+
+{{P1_PB_CL}}
+
+T2 by native P_b class (Δ vs nominal), C + XF:
+
+{{P1_PB_C_xf}}
+
+Measured PE ratio after/before the correction by P_b class and dt window (first seed; windows dt = t − t_b: [−0.25, 0.5), [0.5, 3), [3, 8), [8, ∞) µs). The CL and C + XF first seeds give the same values. The bug-fixed factors change the [0.5, 3) µs ratio from 0.680 to 0.694 (dim) and from 0.532 to 0.533 (bright):
+
+{{P1_PE}}
+
+![Part 1: light test, T1 (charge-weighted, left) and T2 (all events, right) Δ vs nominal for `l_slow` and `l_comb80`, old (grey) and bug-fixed factors. Mean over 3 seeds; error bars = seed SD.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p1_light.pdf)
+
+## 3. Part 2: angle-dependent width correction
+
+### 3.1 `w_angle` against the bug-fixed `F_MEAS_3D`
+
+Δ vs nominal; nominal row = absolute score. `w_meas3dv2` rows are from the same jobs, so the Δ are paired.
+
+**qlfm-M CL**
+
+{{P2_MAIN_CL}}
+
+{{P2_NOTES_CL}}
+
+**qlfm-M C + XF**
+
+{{P2_MAIN_C_xf}}
+
+{{P2_NOTES_C_xf}}
+
+Additivity is not satisfied for CL with either correction (ΔY + ΔUV is less negative than Δall by 0.039 to 0.054 for `w_meas3dv2` and 0.082 to 0.089 for `w_angle`, per seed); for C + XF it holds within 0.003.
+
+![Part 2: `w_angle` (colour) against the bug-fixed `F_MEAS_3D` (grey), T1 (charge-weighted, left) and T2 (all events, right) Δ vs nominal, all planes, Y only, U and V only. Mean over 3 seeds; error bars = seed SD.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_angle_vs_meas.pdf)
+
+### 3.2 Per-plane T1
+
+Δ vs nominal on the same plane (charge-weighted, then per-event median).
+
+**qlfm-M CL**
+
+{{P2_PLANE_CL}}
+
+**qlfm-M C + XF**
+
+{{P2_PLANE_C_xf}}
+
+![Part 2: per-plane T1 (charge-weighted) Δ, `w_angle` against `w_meas3dv2`, all planes corrected. Mean over 3 seeds; error bars = seed SD.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_angle_plane.pdf)
+
+### 3.3 Correction diagnostics
+
+Computed on the simulated-ν hits of the test events (13,806,170 hits with finite `rms`; identical in every job).
+
+{{P2_DIAG_BULLETS}}
+
+Of these hits, 7.4% have |s| < 0.5 (along the drift), 31.1% have 0.5 ≤ |s| ≤ 2, 50.6% have |s| > 2 and 10.9% have s undefined.
+
+Mean `rms_new / rms` per plane and drift bin, against the `F_MEAS_3D_V2` table (all slope classes). Columns b0 to b5 are the drift bins with centres 388, 1165, 1941, 2718, 3494, 4271 ticks (bracketed in the header).
+
+{{P2_DIAG_FACTOR}}
+
+Mean `w_angle` factor minus table value, by bin 0 to 5: U +0.013, +0.025, +0.032, +0.029, +0.036, +0.025; V −0.092, −0.091, −0.074, −0.069, −0.084, −0.085; Y −0.002, +0.004, +0.010, +0.005, 0.000, −0.014.
+
+Smoke versus full sample: the stage-0 smoke gave a cathode-bin V difference of −0.087 (0.851 vs 0.938). An earlier development run on about 40 events showed about 0.15 for V at the cathode; that value is not recorded in the result files and is quoted from the request. On the full sample the difference is −0.085, inside the 0.10 soft check.
+
+The same factor split by slope class (|s| < 0.5 along the drift; 0.5 to 2; > 2 along the wire; undefined), with hit counts:
+
+{{P2_DIAG_CLASS}}
+
+Readings (derived from the tables above):
+- The correction acts mainly on hits running along the drift (|s| < 0.5): mean factors fall to 0.62 (V), 0.65 (U) and 0.66 (Y) at the cathode bin (k = 4 there).
+- V is the only plane whose mean factor is below the table in every bin, including the first (0.908 against 1.000). At bin 0 its class means are already 0.770, 0.895, 0.928 and 0.952 (by increasing |s|, then undefined); dL0 = +1.024 on V gives a positive excess at zero drift.
+- U is broadened (negative excess) for 20.9% of its hits, V for none and Y for 6.5% (U has dL0 = −0.486 and dT0 = −0.380).
+
+![Part 2: mean `rms_new/rms` against drift per plane for `w_angle` (all hits and by slope class) and the `F_MEAS_3D_V2` curve.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_factor_vs_drift.pdf)
+
+![Part 2: distribution of the local slope |s| (capped at 50) for simulated-ν hits with s defined.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p2_slope_hist.pdf)
+
+## 4. Part 3: data / corrected-MC classification
+
+### 4.1 Samples and splits
+
+Real data: `beam_on` of the round-1 corpus (`ub_r1/beam_on_p0`). Open data: `ub_r1/bnb_overlay_p0`, converted by the same chain. The corrected versions `open_fm3d` (`w_meas3dv2`) and `open_angle` (`w_angle`) use the same overlay events, with widths changed on simulated-ν hits only (real-data widths are never changed; gate 5). Features: `integral`, `rms`, `plane`, `wire`, `tick`.
+
+Selection `wcnu` (main): Wire-Cell ν hits on both sides (`hit_wc_main` and the event-level WC flags). Selection `cosmic` (control): all `ext` hits against `bnb_overlay` hits with `is_sim_nu = 0`; only BDT 1 is trained there.
+
+Events and hits in the dump (counted from `bdt/hits_*.npz` and `bdt/splits.npz`; parts 0, 1, 2 = train, validation, test, split by subrun):
+
+{{P3_SAMPLES}}
+
+- **Wire-Cell-selected events.** In the dump, **70 of the 1,041 `beam_on` events** have at least one WC ν hit (54,193 hits); the test part has **25**. In `bnb_overlay`, 305 of 1,013 events have WC ν hits (test: 110).
+- **The earlier 849 is not a beam-on number.** 849 equals the number of `bnb_overlay` events with simulated-ν hits ({{OVERLAY_SIM}}). The plan's "70 of 849" mixed two samples; the beam-on figures are 70 of 1,041. That the earlier 849 came from this overlay count is an inference from the match; it is not documented elsewhere.
+- Hit counts in the `wcnu` selection (train / validation / test): real 24,756 / 11,076 / 18,361; open 139,671 / 39,564 / 92,281 (no subsampling). Test events: 25 real, 110 open. Of the 92,281 open test hits, 87,656 (95.0%) are simulated-ν hits.
+- `cosmic` selection: 2,000,000 hits per class in each of train, validation and test (subsampling cap); test events 390 real (`ext`), 339 open.
+- The cross-check against the published open-data test split (plan 3.1) is not in the outputs and was not done.
+
+Training: `HistGradientBoostingClassifier`, learning rate 0.1, 63 leaf nodes, `plane` categorical, class-balanced weights, warm-started in steps of 50 iterations (up to 500) with early stopping on the validation log-loss. The validation log-loss was lowest at the first check (50 iterations) in every BDT, so all BDTs have 50 iterations:
+
+{{P3_TRAIN}}
+
+For the `wcnu` BDTs the validation loss is above ln 2 = 0.693 and rises with iterations, so the classifier does not generalise from the training events to the validation events (reading: few real events, 32 in training and 13 in validation, so event- or subrun-level differences dominate). The `cosmic` control is at ln 2.
+
+### 4.2 AUCs
+
+AUC = P(score of a real hit > score of an open hit) on the test part. Intervals are bootstrap over test events (1,000 resamples); differences are paired on the same resampled events.
+
+{{P3_AUC}}
+
+![Part 3: ROC curves for configurations 1 to 3 (Wire-Cell ν hits) and the `cosmic` control.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p3_roc.pdf)
+
+**Extra seeds.** The plan trains 2 more seeds if an AUC difference is within 2× its bootstrap error. The differences are +0.0551 (bootstrap SD 0.0215, ratio 2.57) and +0.0625 (SD 0.0183, ratio 3.41), so the rule was not triggered and one seed was run. The 95% CIs of the AUCs themselves are wide (about ±0.07). There is no seed spread to quote.
+
+### 4.3 Fixed classifier and score distributions
+
+BDT 1 applied to the corrected open data (configurations 4 and 5). Fixed-classifier AUC is against the same real test hits; KS is the Kolmogorov–Smirnov distance to the real-data score distribution of BDT 1.
+
+{{P3_FIXED}}
+
+![Part 3: BDT score P(real) distributions (log y). Left: BDT 1 on real, open (config 1), `open_fm3d` (config 4) and `open_angle` (config 5). Middle: BDT 2 on real and `open_fm3d`. Right: BDT 3 on real and `open_angle`.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p3_scores.pdf)
+
+Cross-check on the open side restricted to simulated-ν hits (BDT 1; truth `is_sim_nu = 1`):
+
+{{P3_SIMNU}}
+
+### 4.4 Per plane, importance, and position
+
+Per-plane AUC (configurations 1 to 3, with 95% CI):
+
+{{P3_PLANE}}
+
+Permutation importance (AUC drop when the feature is shuffled in the test part):
+
+{{P3_PERM}}
+
+BDT 1′ (no `wire` or `tick`; `integral`, `rms`, `plane` only; uncorrected open data): AUC 0.5391, 95% CI [0.473, 0.596].
+
+Readings (not tested further):
+- Both corrections reduce the separation (0.630 → 0.575 and 0.568), and the fixed BDT 1 also scores the corrected open data as more real-like (mean score 0.318 → 0.346 and 0.348, KS 0.175 → 0.130 and 0.124). The two corrections give nearly the same result. The 95% CIs of the three AUCs overlap; the paired AUC reductions exclude zero.
+- After correction the BDT does not use `rms` (negative permutation importance); the remaining separation is carried by `tick` and `wire`. The `cosmic` control (0.504) is far below the `wcnu` AUCs of 0.57.
+- The per-plane AUC drops on Y (0.691 → 0.599 and 0.597) and V (0.603 → 0.551 and 0.555); on U it goes 0.561 → 0.572 and 0.543. Per-plane 95% CIs are about ±0.07 to ±0.11 and overlap.
+- Dropping `wire` and `tick` (BDT 1′, retrained) lowers the uncorrected AUC from 0.630 to 0.539, so a large part of BDT 1's separation needs the position features (topology, dead channels, energy spectrum), while `rms` also contributes (permutation +0.0684). BDT 1′ was not trained on the corrected data.
+
+### 4.5 Width comparison (direct check)
+
+Mean `rms` (ticks) of Wire-Cell ν hits per plane and drift bin (bins 0 to 5 as above) for real, open, `open_fm3d` and `open_angle`, with ratios to real. No per-cell uncertainties are in the output; the real-data cells hold 1,546 to 5,167 hits from only 70 events.
+
+{{P3_RMS}}
+
+Derived from the table (mean over the 18 cells of |ratio − 1|; mean signed ratio − 1): open 0.079 (+0.073); `open_fm3d` 0.054 (+0.012); `open_angle` 0.040 (−0.002). By plane (mean |ratio − 1| for open, `open_fm3d`, `open_angle`): U 0.030, 0.043, 0.021; V 0.124, 0.081, 0.059; Y 0.084, 0.037, 0.039. In U, `open_fm3d` overshoots (mean ratio − 1 = −0.042); in V, `open_angle` is closer to real than `open_fm3d`; in Y the two corrections agree.
+
+![Part 3: mean hit `rms` (ticks) of Wire-Cell ν hits against drift per plane: real, open, `open_fm3d`, `open_angle`.](/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-work/a1r4/figures/p3_rms_vs_drift.pdf)
+
+## 5. Caveats
+
+- **All corrections act on simulated-ν hits only.** Cosmic hits in the overlay are real data and are never changed.
+- **The light corrections act on all ophits of flash events** (simulated ophits are not labelled), as in rounds 1 to 3.
+- **The slope comes from a 1.5 cm neighbourhood that includes hits from other tracks.** Near vertices and in dense cosmic regions it is a mixture; 10.9% of ν hits have too few neighbours and get only the along-drift term. The slope-class tables above show how the factor depends on it.
+- **The real-data sample is small.** 1,041 beam-on events in the dump, of which 70 have WC ν hits and 25 are in the test part. The `wcnu` AUCs carry event-bootstrap SDs of about 0.034. One training seed only; the validation loss shows the BDTs overfit to training events (section 4.1).
+- **Wire-Cell selection efficiency may differ between real data and overlay,** which affects the `wcnu` comparison. The open-side WC ν selection also contains some non-ν hits (5.0% of open test hits are not simulated-ν).
+- **A BDT can separate samples by topology** through `wire` and `tick` (energy spectrum, dead channels), not only by hit shape. The `cosmic` control and the no-position ablation bound this, but the ablation was run on the uncorrected data only.
+- **Round-3 models used the old tables** (plan item 0.11). The round-3 `d_real` domain contains the old `F_MEAS_3D` and the old `l_comb80`, so the round-3 cross-domain backbones were trained in a domain that differs slightly from the bug-fixed one. They were not retrained. For scale, the inference-only change in the all-planes width Δ T1 from the bug fix is −0.0300 (CL) and −0.0025 (C + XF), and the change in `l_comb80` T1 Δ is 0.0000 (CL) and +0.0002 (C + XF) (section 2).
+- **Round-3 results are not re-derived.** `w_angle` was not run on the round-3 downstream models (`EXTRA_R3=0`).
+- **The T5 target test** was not run with the new light factors (`T5=0`).
+- **Inference runs in bf16**, as in rounds 2 and 3.
+- **`d < 0` is clamped to 0** and negative excess broadens the hit (plan choices; section 1.2).
+
+## 6. Reproduction checks
+
+**Stage 0 (smoke gates).** Gate 2 passed on 512 smoke events (CL: nominal 0.91281 vs 0.91277 and old `w_meas3d` 0.58777 vs 0.58810, on the same 261 events; C + XF: 0.85183 vs 0.85197 and 0.80952 vs 0.80914; tolerance 1 × 10^-3). Gate 3 checked the PE-ratio definitions of the new light variants.
+
+**Full run.** Stage 2 wrote `part1/gate_full.txt` (60 PASS lines for the 6 runs, ending with "FULL CHECKS PASSED"); the stage-2 log shows only its last lines (C + XF seed 2, light variants). I redid the comparison from the `metrics.json` files for all 6 runs: the full-run nominal, old `w_meas3d`, old `l_slow` and old `l_comb80` scores against `a1r2/full` (nominal, `w_meas3d`) and `a1l1/full` (nominal, `l_slow`, `l_comb80`). Differences (full run − reference) are in units of 10^-5; tolerances are 0.002 in T1 (200) and 0.001 in T2 (100).
+
+T1 (charge-weighted, in-run score):
+
+{{REPRO_T1}}
+
+T2 (all events):
+
+{{REPRO_T2}}
+
+All 60 values are inside the tolerances (largest: 7 × 10^-5 in T1, 5 × 10^-5 in T2). Not checked: the new variants have no earlier values to reproduce, and the full-run PE ratios were not compared with the definitions by a separate script (only the smoke run was, in gate 3).
+
+## 7. Compute ledger
+
+Polaris, account `LArTPC_FM`; all three stages ran in the preemptable queue (the plan expected `debug` for stages 0 and 2). Walltimes are `resources_used.walltime` from PBS; node-hours = nodes × walltime. Queue wait = start − queue time.
+
+| Stage | Job | Nodes | Walltime | Node-hours | Queue wait (h) | Work |
+|---|---|---|---|---|---|---|
+| 0 | 7904345 | 1 | 00:02:04 | 0.03 | 9.9 | tests, smoke evals, gates 1–6 |
+| 1 | 7905232 | 2 | 00:38:34 | 1.29 | 40.8 | 6 evaluations (10 workers each), BDT dump on CPU |
+| 2 | 7911982 | 1 | 00:03:45 | 0.06 | 8.5 | BDTs, full reproduction checks, summaries, figures |
+| | | | **total** | **≈ 1.38** | | |
+
+The plan expected about 4 node-hours (6 maximum). Stage 1: each evaluation took 36.6 to 38.4 minutes (CL seed 0: 37.8 min; per pass at 10 workers, nominal 256 s, an old-table width variant 64 s, `w_angle` 184 s), so the 6 evaluations ran in parallel and all finished by 06:50 after the 06:11 start. The BDT dump took 5 to 7 s per sample, and the BDTs about 40 s. From first submission (2026-12-01 03:27) to completion (2026-12-03 15:24) the chain took about 59.9 h, almost all of it queue wait. `a1r4/STATUS` has the per-stage timestamps.
+
+Not run: `EXTRA_R3` (round-3 models with `w_angle`), `T5`, extra BDT seeds.
+
+## Appendix A. Per-seed bootstrap 95% CIs of the Δ
+
+Δ vs nominal in each run with the bootstrap 95% CI over test events (1,000 resamples), T1 charge-weighted then T2 (all events). Seeds 0, 1, 2.
+
+### A.1 qlfm-M CL, T1 charge-weighted
+
+{{APP_T1_CL}}
+
+### A.2 qlfm-M CL, T2 all events
+
+{{APP_T2_CL}}
+
+### A.3 qlfm-M C + XF, T1 charge-weighted
+
+{{APP_T1_C_xf}}
+
+### A.4 qlfm-M C + XF, T2 all events
+
+{{APP_T2_C_xf}}

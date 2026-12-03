@@ -135,4 +135,5 @@ The Mamba-2 + L multi-task fine-tune smoke test ran out of GPU memory (bs 32, 40
 | 2026-11-22 | A1 round 3 stage 2, 7873432, preemptable, 6 nodes × 2.36 h (24 downstream runs, one requeue) | 14.17 |
 | 2026-11-22 | A1 round 3 stage 3, 7875850, preemptable, 4 nodes × 1.28 h (32 evals + summary) | 5.13 |
 | 2026-11-23 | A1 round 3 rerun of `cl_sim2real_finetune_s1` and `cl_real2sim_finetune_s0` (lock-race duplicates): stage 2 7880513 (debug, 1 node × 0.81 h, 0.80) + retry 7880705 (1 × 0.30 h, 0.30) + stage 3 7880812 (1 × 0.18 h, 0.18) | 1.28 |
-| | **total so far** (round 3 ≈ 48.3 nh incl. 1.28 rerun, vs ≈ 22 nh planned) | **65.3** |
+| 2026-12-03 | A1 round 4 (account `LArTPC_FM`): stage 0 7904345 (preemptable, 1 node × 0.03 h, 0.03) + stage 1 7905232 (preemptable, 2 nodes × 0.64 h, 1.29) + stage 2 7911982 (preemptable, 1 node × 0.06 h, 0.06) | 1.38 |
+| | **total so far** (round 3 ≈ 48.3 nh incl. 1.28 rerun, vs ≈ 22 nh planned; round 4 ≈ 1.4 nh, vs ≈ 4 nh planned) | **66.7** |
