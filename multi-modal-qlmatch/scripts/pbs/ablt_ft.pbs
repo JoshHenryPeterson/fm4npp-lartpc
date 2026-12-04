@@ -1,0 +1,29 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N ablt_s2
+#PBS -q preemptable
+#PBS -l select=1:system=polaris
+#PBS -l walltime=02:00:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r y
+# Light-tokenizer ablation, stage 2: the 3 fine-tunes (seeds 0,1,2) of ONE arm ($ARM), one per GPU, via run_queue.sh
+# (resumable: finished runs are skipped, unfinished ones resume from their saved state). The command is ft_line in
+# ablt_common.sh. chain_forward submits stage 3 (L1, L2 and stage T done) or stage 4 (all required arms done).
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-ablt/multi-modal-qlmatch}
+source $QLFM_ROOT/scripts/ablt_common.sh
+cd $QLFM_ROOT
+[ -n "$ARM" ] || { echo "ARM not set"; exit 3; }
+T0=$(/bin/date +%s)
+WALL=$(wall_secs)
+status 2 "job started ($PBS_JOBID) retry=$RETRY wall=$WALL s queue=${PBS_QUEUE}"
+check_code 2 || exit 3
+[ -f $ABL/pre/$ARM/done ] || { status 2 "FATAL: pretrain of $ARM not done"; exit 3; }
+make_ft_tasks $ARM
+if [ $(arm_ft_done $ARM) -lt 3 ]; then
+  DEADLINE=$(( T0 + WALL - 10 * 60 ))
+  RUN_ID="${PBS_JOBID%%.*}@$T0" PIMM_ROOT=$W/tools/pimm bash $QLFM_ROOT/scripts/run_queue.sh $ABL/tasks/ft_$ARM.txt $DEADLINE \
+    > $ABL/logs/ft_${ARM}_${PBS_JOBID%%.*}.log 2>&1
+fi
+status 2 "ended after $(( ($(/bin/date +%s) - T0) / 60 )) min (1 node); fine-tunes done for $ARM: $(arm_ft_done $ARM)/3, first pass $(first_pass_done && echo done || echo pending)"
+chain_forward 2 $ARM

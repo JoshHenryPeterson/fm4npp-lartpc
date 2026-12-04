@@ -1,0 +1,50 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N ablt_s3
+#PBS -q preemptable
+#PBS -l select=1:system=polaris
+#PBS -l walltime=02:00:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r y
+# Light-tokenizer ablation, stage 3 (SUMMARY_STAGE=3: first pass L0/L1/L2 -> summary_pass1.{md,json}, decision_seed2.json; SEED2=auto
+# also submits stage 1 for the chosen L1'/L2') and stage 4 (SUMMARY_STAGE=4: every required arm -> summary.{md,json}, COMPLETE).
+# CPU only: reads the saved test predictions (hit predictions are ~3 GB per run; results are cached in $ABL/summary_cache).
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-ablt/multi-modal-qlmatch}
+source $QLFM_ROOT/scripts/ablt_common.sh
+cd $QLFM_ROOT
+SS=${SUMMARY_STAGE:-3}
+export OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4
+status $SS "job started ($PBS_JOBID) retry=$RETRY queue=${PBS_QUEUE}"
+check_code $SS || exit 3
+# On failure the s$SS.lock stays held: the lock gates *submission* (try_submit_s*, ablt_submit.sh), not execution, so the resubmitted
+# job runs normally and owns it; only ablt_submit.sh --resume clears stale locks.
+chain_forward_s() {
+  local n=$1 mr=$(stage_maxretry $1)
+  if [ $CHAIN_MODE = 1 ]; then status $n "INCOMPLETE (chain mode: exiting nonzero; recover with ablt_submit.sh --resume)"; exit 1; fi
+  if [ $RETRY -lt $mr ]; then
+    status $n "summary failed; resubmitting (retry $((RETRY+1))/$mr), lock kept"
+    submit_stage $n "" $((RETRY+1)) > /dev/null || { status $n "FAILED: cannot resubmit"; exit 4; }
+    exit 0
+  fi
+  status $n "FAILED: failed after $RETRY retries (recover with ablt_submit.sh --resume)"; exit 2
+}
+if [ $SS = 3 ]; then SARGS="--pass 1"; else SARGS="--final"; fi
+$PY scripts/ablt_summary.py --abl $ABL $SARGS > $ABL/logs/s${SS}_summary.log 2>&1 || { status $SS "summary FAILED (see logs/s${SS}_summary.log)"; chain_forward_s $SS; }
+if [ $SS = 4 ]; then status 4 "COMPLETE: $ABL/summary.md written"; exit 0; fi
+status 3 "first-pass summary written: $ABL/summary_pass1.md; $(tail -n 1 $ABL/STATUS | cut -d' ' -f3-)"
+[ -f $ABL/decision_seed2.json ] || { status 3 "FAILED: no decision_seed2.json"; exit 2; }
+ARMS2=$($PY -c "import json,sys; print(' '.join(json.load(open('$ABL/decision_seed2.json'))['arms']))")
+if [ "$SEED2" = auto ] && [ $CHAIN_MODE != 1 ]; then
+  printf '%s\n' $ARMS2 > $ABL/seed2_arms
+  rc=0
+  for arm in $ARMS2; do
+    [ -f $ABL/pre/$arm/done ] || [ -d $ABL/pre/$arm ] && continue
+    submit_stage 1 $arm 0 > /dev/null || rc=4
+  done
+  status 3 "SEED2=auto: stage 1 submitted for $ARMS2 (rc=$rc)"
+  try_submit_s4 3
+  exit $rc
+fi
+status 3 "SEED2=$SEED2 CHAIN_MODE=$CHAIN_MODE: second-seed arms NOT submitted; recommended: $ARMS2. Run: bash $QLFM_ROOT/scripts/ablt_submit.sh --seed2 <L1|L2|both> (add --chain if the jobs were submitted with --chain)"
+exit 0
