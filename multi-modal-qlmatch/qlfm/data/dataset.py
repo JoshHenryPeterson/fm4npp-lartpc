@@ -46,6 +46,12 @@ class Shard:
             self._hit[key] = np.load(os.path.join(self.dir, f"hb_{k}.npy"), mmap_mode="r")
         return self._hit[key]
 
+    def trk(self, k):
+        key = "trk_" + k
+        if key not in self._hit:
+            self._hit[key] = np.load(os.path.join(self.dir, f"trk_{k}.npy"), mmap_mode="r")
+        return self._hit[key]
+
     def oph(self, k):
         if k not in self._oph:
             self._oph[k] = np.load(os.path.join(self.dir, f"oph_{k}.npy"), mmap_mode="r")
@@ -86,8 +92,12 @@ class Corpus:
 class EventDataset(torch.utils.data.Dataset):
     """Returns raw hits/ophits for one event (+ truth columns if `truth`)."""
 
-    def __init__(self, corpus: Corpus, indices, truth=False, ev_keys=(), wc_labels=False, blob_labels=False):
+    def __init__(self, corpus: Corpus, indices, truth=False, ev_keys=(), wc_labels=False, blob_labels=False, inst=None):
         self.c = corpus
+        # inst (#19, instance head): per-hit instance id hit_inst (0..K-1 within the event, -1 = none), through the hit's
+        # highest-charge Wire-Cell blob: "truth" = the blob's G4 track -> its neutrino interaction (nu_idx) or, for
+        # cosmics, its primary ancestor (trk_ancestor, scripts/add_trk_ancestor.py); "wc" = the blob's Wire-Cell cluster
+        self.inst = inst
         self.blob_cols = BLOB_COLS + (BLOB_LABEL_COLS if blob_labels else ())
         self.idx = np.asarray(indices, dtype=np.int64)
         self.truth = truth
@@ -133,7 +143,57 @@ class EventDataset(torch.utils.data.Dataset):
             out["hb_blob"] = np.asarray(sh.hb("blob")[p0:p0 + pn])
         if self.truth and sh.has_txyz:
             out["hit_txyz"] = np.asarray(sh.hit("txyz")[h0:h0 + hn])
+        if self.inst:
+            out["hit_inst"] = hit_instances(sh, j, hn, self.inst)
         return out
+
+
+NU_INST = 1 << 40          # instance key of neutrino interaction k: NU_INST + k (cosmic keys are G4 track ids)
+
+
+def blob_instances(sh, j, kind):
+    """instance key per Wire-Cell blob of event j (int64, -1 = none)"""
+    b0, bn = int(sh.ev("blob_off")[j]), int(sh.ev("blob_cnt")[j])
+    if kind == "wc":
+        c = np.asarray(sh.blob("cluster")[b0:b0 + bn]).astype(np.int64)
+        return np.where(c >= 0, c, -1)
+    assert kind == "truth", kind
+    t0, tn = int(sh.ev("trk_off")[j]), int(sh.ev("trk_cnt")[j])
+    bt = np.asarray(sh.blob("trackid")[b0:b0 + bn]).astype(np.int64)
+    if tn == 0:
+        return np.full(bn, -1, np.int64)
+    tid = np.asarray(sh.trk("trackid")[t0:t0 + tn]).astype(np.int64)
+    nu = np.asarray(sh.trk("nu_idx")[t0:t0 + tn]).astype(np.int64)
+    anc = np.asarray(sh.trk("ancestor")[t0:t0 + tn]).astype(np.int64)
+    o = np.argsort(tid, kind="stable")
+    k = np.clip(np.searchsorted(tid[o], bt), 0, tn - 1)
+    r = o[k]
+    found = (tid[r] == bt) & (bt > 0)
+    return np.where(found, np.where(nu[r] >= 0, NU_INST + nu[r], anc[r]), -1)
+
+
+def hit_instances(sh, j, hn, kind):
+    """per-hit instance index 0..K-1 within event j (int32, -1 = hit in no blob or blob without an instance)"""
+    out = np.full(hn, -1, np.int32)
+    if not sh.has_blobs or hn == 0:
+        return out
+    b0, bn = int(sh.ev("blob_off")[j]), int(sh.ev("blob_cnt")[j])
+    p0, pn = int(sh.ev("hb_off")[j]), int(sh.ev("hb_cnt")[j])
+    if bn == 0 or pn == 0:
+        return out
+    binst = blob_instances(sh, j, kind)
+    bq = np.asarray(sh.blob("q")[b0:b0 + bn]).astype(np.float64)
+    hh = np.asarray(sh.hb("hit")[p0:p0 + pn]).astype(np.int64)
+    hb = np.asarray(sh.hb("blob")[p0:p0 + pn]).astype(np.int64)
+    s = np.lexsort((-bq[hb], hh))                       # per hit, its highest-charge blob first
+    first = np.ones(pn, bool)
+    first[1:] = hh[s][1:] != hh[s][:-1]
+    key = np.full(hn, -1, np.int64)
+    key[hh[s][first]] = binst[hb[s][first]]
+    ok = key >= 0
+    if ok.any():
+        out[ok] = np.unique(key[ok], return_inverse=True)[1].astype(np.int32)
+    return out
 
 
 def collate(items):
@@ -180,6 +240,8 @@ def collate(items):
         boff = np.concatenate([[0], np.cumsum(nb)[:-1]])
         b["hb_hit"] = torch.from_numpy(np.concatenate([it["hb_hit"].astype(np.int64) + o for it, o in zip(items, hoff)]))
         b["hb_blob"] = torch.from_numpy(np.concatenate([it["hb_blob"].astype(np.int64) + o for it, o in zip(items, boff)]))
+    if all("hit_inst" in it for it in items):
+        b["hit_inst"] = torch.from_numpy(cat("hit_inst").astype(np.int64))
     if all("hit_txyz" in it for it in items):
         b["hit_txyz"] = torch.from_numpy(cat("hit_txyz").astype(np.float32).reshape(-1, 3))
     return b

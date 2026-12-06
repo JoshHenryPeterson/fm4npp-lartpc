@@ -60,6 +60,24 @@ class HitHead(nn.Module):
         return torch.where(m, logit, torch.full_like(logit, -20.0))
 
 
+class InstHead(nn.Module):
+    """Per-hit instance embedding (#19): same inputs as HitHead, out_dim-dimensional output. Returns (n_hits, out_dim + 1);
+    the last column is 1 for hits that have a token (hit2tok >= 0), 0 otherwise (their embedding is 0)."""
+
+    def __init__(self, d, hit_dim=128, hidden=128, out_dim=8):
+        super().__init__()
+        self.norm = nn.LayerNorm(d)
+        self.net = mlp([hit_dim + d, hidden, hidden, out_dim])
+
+    def forward(self, h_hit, z_tok, hit2tok):
+        m = hit2tok >= 0
+        parts = [self.norm(z_tok.float())[hit2tok.clamp(min=0)]]
+        if h_hit is not None:
+            parts.insert(0, h_hit.float())
+        e = self.net(torch.cat(parts, 1)) * m.unsqueeze(1)
+        return torch.cat([e, m.unsqueeze(1).to(e.dtype)], 1)
+
+
 class LateLight(nn.Module):
     """Late-fused PMT light, identical for every backbone: 32 per-PMT tokens (time-profile MLP + PMT
     position/ID embedding) trained with the head. Returns tokens with event index and a per-event mean."""

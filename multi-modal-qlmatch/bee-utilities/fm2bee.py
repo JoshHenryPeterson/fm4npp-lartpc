@@ -13,9 +13,16 @@ For each event:
       fm.json      every point; cluster_id = 1 (FM nu, blob score >= THR) or 0 (cosmic); q = blob charge / npoints
       fm-nu.json   only the FM-nu points
     Both carry the per-point fm_score and wc_cluster_id, and the event-level FM score in their header.
+      wc12.json    Wire-Cell stages 1-2 (the ν-candidate hit label R1/R1rw were fine-tuned on: wc_hit_table.wc_nu_index
+                   >= 0) and
+      wc13.json    stages 1-3 (the same, candidates passing the PR cosmic tagger, wc_event_table.cosmict_flag == 0):
+                   the same blob points, a blob kept if >= 0.5 of its hit charge (x hit-blob weight) carries the label,
+                   i.e. built exactly like the FM layer; cluster_id = Wire-Cell cluster id (#19)
+    --layer NAME renames the FM files (NAME.json, NAME-nu.json), so several models can share one event folder.
 The JSON keys follow the BEE point format (runNo, subRunNo, eventNo, geom, type, x, y, z, q, cluster_id).
 
 Usage: fm2bee.py --h5 FILE.h5 [--h5 ...] --fm FM_DIR --out OUT [--keys RSE.tsv] [--x raw|t0cor] [--thr 0.5]
+                 [--layer fm] [--wc-layers 1]
 """
 import argparse
 import json
@@ -57,6 +64,12 @@ def read_event(f, ev):
                                "w_wire_index_max"])
     HB = rows("wc_hit_blob_table", ["hit_id", "blob_id", "weight"])
     H = rows("hit_table", ["hit_id", "integral"])
+    W = rows("wc_hit_table", ["hit_id", "wc_nu_index"])
+    C = rows("wc_event_table", ["nu_index", "cosmict_flag"])
+    assert (W["hit_id"] == H["hit_id"]).all(), "wc_hit_table not in hit_table order"
+    good = set(C["nu_index"][C["cosmict_flag"] == 0].astype(int).tolist())
+    H["wc12"] = (W["wc_nu_index"] >= 0).astype(np.float64)
+    H["wc13"] = np.isin(W["wc_nu_index"], list(good)).astype(np.float64) * H["wc12"]
     return B, HB, H
 
 
@@ -124,6 +137,8 @@ def main():
                     help="blob x: t0-corrected (default; what Wire-Cell clustering-pr-global shows) or imaging frame")
     ap.add_argument("--thr", type=float, default=0.5)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--layer", default="fm", help="FM layer name: NAME.json and NAME-nu.json")
+    ap.add_argument("--wc-layers", type=int, default=1, help="also write wc12.json and wc13.json")
     a = ap.parse_args()
     wires = Wires()
     want = None
@@ -152,13 +167,22 @@ def main():
                        fm_threshold=a.thr, x_frame=a.x, source_h5=os.path.abspath(path))
             pts = dict(fm_score=np.round(score[own], 3).tolist(),
                        wc_cluster_id=B["cluster_id"][own].astype(int).tolist())
-            bee_json(os.path.join(od, "fm.json"), rse, "fm", x, y, z, q, nu.astype(int), {**hdr, **pts})
-            bee_json(os.path.join(od, "fm-nu.json"), rse, "fm-nu", x[nu], y[nu], z[nu], q[nu], np.ones(nu.sum(), int),
+            L = a.layer
+            bee_json(os.path.join(od, f"{L}.json"), rse, L, x, y, z, q, nu.astype(int), {**hdr, **pts})
+            bee_json(os.path.join(od, f"{L}-nu.json"), rse, f"{L}-nu", x[nu], y[nu], z[nu], q[nu], np.ones(nu.sum(), int),
                      {**hdr, "fm_score": np.round(score[own][nu], 3).tolist(),
                       "wc_cluster_id": B["cluster_id"][own][nu].astype(int).tolist()})
-            json.dump(dict(rse=rse, n_blobs=int(len(B["blob_id"])), n_blobs_without_hits=int((~has_hits).sum()),
-                           n_points=int(len(x)), n_points_nu=int(nu.sum()),
-                           fm_event_score=float(fm["p_evt"])), open(os.path.join(od, "fm-summary.json"), "w"))
+            summ = dict(rse=rse, n_blobs=int(len(B["blob_id"])), n_blobs_without_hits=int((~has_hits).sum()),
+                        n_points=int(len(x)), n_points_nu=int(nu.sum()), fm_event_score=float(fm["p_evt"]))
+            if a.wc_layers:
+                for wl, title in (("wc12", "Wire-Cell stages 1-2 (nu candidate)"),
+                                  ("wc13", "Wire-Cell stages 1-3 (+ PR cosmic tagger)")):
+                    ws, _ = blob_scores(B, HB, H, H[wl])
+                    k = ws[own] >= 0.5
+                    bee_json(os.path.join(od, f"{wl}.json"), rse, wl, x[k], y[k], z[k], q[k], B["cluster_id"][own][k],
+                             dict(title=title, x_frame=a.x, source_h5=os.path.abspath(path)))
+                    summ[f"n_points_{wl}"] = int(k.sum())
+            json.dump(summ, open(os.path.join(od, f"{L}-summary.json"), "w"))
             n += 1
             print(rse, "blobs", len(B["blob_id"]), "points", len(x), "nu points", int(nu.sum()),
                   "p_evt %.2f" % float(fm["p_evt"]), flush=True)
