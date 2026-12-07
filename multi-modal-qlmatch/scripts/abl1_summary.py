@@ -49,6 +49,36 @@ def log_stats(d):
     return (val[-1] if val else None), (statistics.median(ev) if ev else None), seg / 60.0, (recs[-1].get("step") if recs else None)
 
 
+def run_accum(abl, arm, s):
+    """--accum of a fine-tune run: the first JSON line of its run.log carries vars(args)."""
+    try:
+        for ln in open(f"{abl}/down/{arm}_finetune_s{s}/run.log"):
+            if ln.startswith("{") and '"accum"' in ln:
+                return json.loads(ln).get("accum")
+    except Exception:
+        pass
+    return None
+
+
+def deviations(abl):
+    ac = {arm: [run_accum(abl, arm, s) for s in SEEDS] for arm, _ in ARMS}
+    f = lambda v: ", ".join("n/a" if x is None else str(x) for x in v)
+    return ["## Deviations and issues", "",
+            "- **Hybrid fine-tunes ran out of GPU memory** on the 40 GB A100 at batch size 32 (first attempt 2026-12-05, all 3 seeds, "
+            "`torch.OutOfMemoryError` within seconds; fine-tuning encodes all tokens, pretraining only the visible 40%). The chain stalled "
+            "after 4 empty retries (the run queue skipped the seeds after 2 failures each) until 2026-12-07.",
+            "- **Fix:** hybrid fine-tunes use `--accum 2` (two micro-batches of 16, effective batch 32, same learning rate and steps) plus "
+            "`PYTORCH_ALLOC_CONF=expandable_segments:True`. nostem and hwstem ran at batch size 32 without accumulation. "
+            "Accum recorded in the runs' run.log (seeds 0,1,2): " + "; ".join(f"{l.split(':')[0]}: {f(ac[a])}" for a, l in ARMS) + ".",
+            "- **Consequence:** the per-hit loss is averaged within each micro-batch of 16 before the two are combined (and the running loss "
+            "scale EMA is updated per micro-batch), a slight difference in loss weighting vs the other arms. Hybrid fine-tune memory is the "
+            "binding constraint.",
+            "- Earlier issues: stage-0 GATE_FAIL from a CPU-only test of the spconv zero-init check (fixed in commit 1981887); the hybrid "
+            "pretrain was preempted about 4 times and resumed from its checkpoints.",
+            "- The fine-tune command adds `--corpus W/cache/sbnd_m/{bnb,nuecc,ncdr}` (the plan's command omitted it; the train_multitask "
+            "default is the MicroBooNE cache).", ""]
+
+
 def job_node_hours(abl):
     """Sum of 'ended after N min (1 node)' / 'segment ended after N min' STATUS lines per arm and stage (job wall time)."""
     out = {}
@@ -109,6 +139,7 @@ def main():
           "(stem leak and blob leak in P3).", "",
           f"Pretrains done: {n_done}/3. Fine-tune runs done: {n_ft // len(TASKS)}/9."]
     complete = n_done == 3 and n_ft == 9 * len(TASKS)
+    L += [""] + deviations(abl)
     L += ["", "STATUS COMPLETE" if complete else "STATUS INCOMPLETE"]
     open(f"{abl}/summary.md", "w").write("\n".join(L) + "\n")
     json.dump(J, open(f"{abl}/summary.json", "w"), indent=1)

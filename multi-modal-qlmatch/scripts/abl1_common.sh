@@ -19,6 +19,7 @@ export PYTHONPATH=$QLFM_ROOT
 export QLFM_DETECTOR=sbnd
 export CHAIN_MODE=${CHAIN_MODE:-0}
 export RETRY=${RETRY:-0}
+export PYTORCH_ALLOC_CONF=expandable_segments:True   # fine-tune OOM fragmentation (hybrid arm, 40 GB A100)
 ARMS="abl1_nostem abl1_hwstem abl1_hybrid"
 SEEDS="0 1 2"
 CORPUS=$W/cache/sbnd_m/bnb,$W/cache/sbnd_m/nuecc,$W/cache/sbnd_m/ncdr
@@ -56,8 +57,10 @@ PRE_ARGS_COMMON="--corpus $CORPUS --splits $SPLITS --subset pre_f0.90 --bs 64 --
 pre_args() { echo "$PRE_ARGS_COMMON --charge-stem $(arm_stem $1) --stem-visible-only $(arm_vis $1)"; }
 # fine-tune: the plan's "Outputs and interface" command; --corpus added (the train_multitask default is the MicroBooNE
 # cache), run_queue.sh appends --time-limit. ft_line ARM SEED [SPLITS_FILE_OVERRIDE]
+# hybrid arm only: --accum 2 (two micro-batches of 16, effective batch 32): its fine-tune OOMed on 40 GB at bs 32.
 ft_line() {
-  echo "@pimm qlfm.train_multitask --mode finetune --fm $ABL/pre/$1/fm.pt --backbone qlfm --late-light 0 --pmt-pos v2 --charge-stem $(arm_stem $1) --label-frac 0.01 --seed $2 --max-steps 6000 --n-test 10000 --corpus $CORPUS --splits $SPLITS --domain sim --out $ABL/down/${1}_finetune_s$2"
+  local acc=""; [ "$(arm_stem $1)" = hybrid ] && acc=" --accum 2"
+  echo "@pimm qlfm.train_multitask --mode finetune --fm $ABL/pre/$1/fm.pt --backbone qlfm --late-light 0 --pmt-pos v2 --charge-stem $(arm_stem $1) --label-frac 0.01 --seed $2 --max-steps 6000 --n-test 10000 --corpus $CORPUS --splits $SPLITS --domain sim${acc} --out $ABL/down/${1}_finetune_s$2"
 }
 make_ft_tasks() {   # $ABL/tasks/ft_ARM.txt
   mkdir -p $ABL/tasks $ABL/down $ABL/logs; : > $ABL/tasks/ft_$1.txt
