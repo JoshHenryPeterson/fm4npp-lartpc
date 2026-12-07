@@ -23,7 +23,7 @@
 \newcommand{\iss}[1]{\href{\gh/issues/#1}{\color{blue!60!black}\##1}}
 \newcommand{\doc}[1]{\href{\gh/blob/main/multi-modal-qlmatch/docs/#1}{\color{blue!60!black}\texttt{#1}}}
 \setlength{\tabcolsep}{4pt}
-\newcommand{\updated}{2026-12-05 01:20 UTC}
+\newcommand{\updated}{2026-12-07 07:40 UTC}
 % real beam-on agreement of the D-pretrained runs (filled when the reports finish)
 \newcommand{\PDfbReal}{\good{0.25}}
 \newcommand{\PDlpReal}{0.12}
@@ -478,6 +478,45 @@
         \item \textbf{Where the purity comes from:} 4$\times$ fewer beam-off cosmics selected (1.6\% vs 6.0\%) and fewer $\nu$ from outside the AV (2,825 vs 4,709). Background in the AV but outside the FV is unchanged ($\approx$5,700): neither selection has a vertex cut yet.
         \item The FM passes fewer beam-off events than its own real-data teacher (WC 1--2 labels) and than WC 1--3.
         \item \textbf{Open:} our WC $\nu_\mu$CC efficiency (0.96) is above P.~Singh's 81\%; purity matches (0.49 vs 0.55).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{5e. SBND: instance-clustering head against split objects (\iss{19})}
+  \scriptsize
+  \begin{columns}[T]
+    \begin{column}{0.60\textwidth}
+      \centering\scriptsize
+      \fitw{\begin{tabular}{llcccccc}
+        \toprule
+        & & \multicolumn{2}{c}{beam-on: WC clusters} & \multicolumn{2}{c}{simulation} & beam-on & off-beam \\
+        model & smoothing & split & per 1k ev & truth split & T1 F1 & model in WC & $\nu$ charge \\
+        \midrule
+        R1rw & none & 0.099 & 103 & 0.120 & 0.936 & 0.951 & 0.057\% \\
+        R1rw & WC-cluster vote & 0 & 0 & 0.105 & \good{0.944} & \good{0.965} & 0.047\% \\
+        R1rwi & none & 0.091 & 94 & 0.117 & 0.940 & 0.951 & 0.055\% \\
+        R1rwi & own embedding & \good{0.050} & \good{51} & 0.103 & 0.933 & 0.946 & 0.049\% \\
+        R1rwi & WC-cluster vote & 0 & 0 & 0.109 & \good{0.945} & \good{0.963} & 0.043\% \\
+        \midrule
+        F1 (sim only) & none & 0.223 & 506 & 0.173 & 0.925 & 0.887 & \bad{3.9\%} \\
+        F1i (sim only) & none & 0.172 & 278 & 0.137 & 0.926 & 0.913 & 1.2\% \\
+        F1i (sim only) & own embedding & 0.079 & 119 & \good{0.082} & 0.930 & 0.907 & 0.9\% \\
+        \bottomrule
+      \end{tabular}}\\[3pt]
+      \raggedright Mean of seeds 0--2; 3,000 held-out events per sample. \emph{Split}: share of clusters ($\geq$30 hits, some FM-$\nu$ charge) with FM-$\nu$ charge fraction 0.1--0.9.
+      Head (``i''): 8-d per-hit embedding, discriminative loss; truth = G4 interaction (sim), Wire-Cell cluster (real-data fine-tune).
+      Slide-16 metrics R1rwi vs R1rw: sim T1 0.948--0.949 vs 0.943--0.948, WC $\nu$ charge tagged 0.840--0.845 vs 0.837--0.841, beam-on selected 50.9--52.1\% vs 50.9--51.7\%.
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \begin{itemize}\setlength{\itemsep}{1pt}
+        \item \textbf{BEE events 4, 28}: R1rw tags part of one Wire-Cell cluster as $\nu$ (18\%, 2\%). R1rwi tags none of either: event 4 (off-beam) fixed; event 28: the whole cluster is now cosmic, Wire-Cell calls it $\nu$.
+        \item \textbf{Head alone, after the real-data fine-tune: small gain} (split 0.099 $\to$ 0.091, T1 +0.004). The WC labels are already cluster-level.
+        \item \textbf{Head + its own clustering halves the splits} (0.050), at a small cost in T1 and WC agreement.
+        \item \textbf{Simplest fix, no retraining:} average p($\nu$) over each Wire-Cell cluster: best T1 and WC agreement, but it copies Wire-Cell's clustering errors.
+        \item Before the real-data fine-tune the head matters more: off-beam $\nu$ charge 3.9\% $\to$ 1.2\%.
+        \item BEE: \href{https://www.phy.bnl.gov/twister/bee/set/4ba50e88-b59d-42bb-871f-f476ed82eb0c/event/list/}{40 events}, layers \code{fm} (R1rw), \code{fmi} (R1rwi), \code{wc12}, \code{wc13}.
       \end{itemize}
     \end{column}
   \end{columns}
