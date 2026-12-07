@@ -108,7 +108,14 @@ def results(smoke):
         bb = build("qlfm", types.SimpleNamespace(max_tokens=None), f"{d}/fm.pt")
         assert bb.fm.cfg.light_tok == tok and bb.fm.light_feat == nfeat, (a, bb.fm.cfg.light_tok, bb.fm.light_feat)
         m = json.load(open(f"{smoke}/down/{a}_finetune_s0/metrics.json"))
-        assert m["light_tok"] == tok and m["pmt_pos"] == "v2" and m["charge_stem"] == "mlp", (a, m["light_tok"], m["pmt_pos"])
+        # metrics.json records train_multitask's own CLI args; with --fm, light_tok/pmt_pos/charge_stem come from fm.pt
+        # (qlfm_backbone.build), so its "light_tok" is the unused default "pmt". Check the fm path and the weights instead.
+        import torch
+        assert m["fm"].endswith(f"/pre/{a}/fm.pt"), (a, m["fm"])
+        sd = torch.load(f"{smoke}/down/{a}_finetune_s0/best.pt", map_location="cpu", weights_only=False)
+        sd = sd.get("model", sd)
+        nin = {tuple(v.shape)[1] for k, v in sd.items() if k.startswith("backbone.fm.light.") and v.ndim == 2}
+        assert nfeat in nin, (a, "fine-tuned light input dims", sorted(nin), "expected", nfeat)
         for t, k in (("hit", "f1_q"), ("evt_nu", "auc"), ("flavor", "macro_f1"), ("energy", "resolution"), ("light", "mse")):
             assert math.isfinite(m["test"][t][k]), f"{a}: fine-tune test {t}.{k} not finite"
         assert all(math.isfinite(v) for r in m["val_log"] for k, v in r.items() if k.startswith("loss_")), f"{a}: fine-tune losses not finite"
