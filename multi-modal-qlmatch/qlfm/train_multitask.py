@@ -100,7 +100,7 @@ def get_args(argv=None):
     ap.add_argument("--heads", type=int, default=8)
     ap.add_argument("--pos-mode", default="centroid")
     # #16: new tokenizers and 3D blobs (defaults = models before #16)
-    ap.add_argument("--charge-stem", default="mlp", choices=["mlp", "cnn"], help="cnn: sparse-conv stem (pimm venv)")
+    ap.add_argument("--charge-stem", default="mlp", choices=["mlp", "cnn", "hybrid"], help="cnn / hybrid: sparse-conv stems (pimm venv)")
     ap.add_argument("--pos3d", type=int, default=0, help="3D position embedding of charge tokens from blobs")
     ap.add_argument("--light-tok", default="pmt", choices=["pmt", "flash", "pmt_flash"])
     ap.add_argument("--pmt-pos", default="v1", choices=["v1", "v2"])
@@ -339,9 +339,11 @@ def main(argv=None):
             cnt = np.bincount(lab_np[t][1][trt], minlength=3).astype(np.float64)
             class_w[t] = torch.tensor((cnt.sum() / np.maximum(cnt, 1) / 3) ** 0.5, dtype=torch.float32, device=dev)
 
+    cfg_ = getattr(getattr(backbone, "fm", None), "cfg", None)       # blob arrays only when the model consumes them
+    blobs = bool(args.blobs or args.pos3d or (cfg_ is not None and (cfg_.use_blobs or cfg_.pos3d)))
     mk = lambda idx, shuffle, bs: torch.utils.data.DataLoader(
         EventDataset(corpus, idx, truth=True, wc_labels={"wc": True, "wc_sbnd": "pnd_nu", "wc0_sbnd": "pnd_nu_ct0"}
-                     .get(args.labels, False)), batch_size=bs, shuffle=shuffle,
+                     .get(args.labels, False), blobs=blobs), batch_size=bs, shuffle=shuffle,
         collate_fn=collate,
         num_workers=args.workers, pin_memory=True, drop_last=shuffle, persistent_workers=shuffle)
     mbs = max(1, args.bs // args.accum)

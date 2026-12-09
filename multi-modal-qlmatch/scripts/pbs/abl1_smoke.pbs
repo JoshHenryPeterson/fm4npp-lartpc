@@ -1,0 +1,90 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -N abl1_s0
+#PBS -q preemptable
+#PBS -l select=1:system=polaris
+#PBS -l walltime=01:00:00
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+#PBS -r n
+# Architecture ablation round 1, stage 0 (plan step 2): CPU unit tests, then per arm a 200-step 4-GPU pretrain on a small
+# subset (mpiexec/rank setup with the pimm venv python, blob-array assertion, throughput) and a 100-step fine-tune with the
+# plan's command. Writes $ABL/GATE_OK or $ABL/GATE_FAIL (reason); GATE_OK -> submit the 3 pretrain jobs (not in CHAIN_MODE).
+# Submit via scripts/abl1_submit.sh (it sets QLFM_ROOT = the abl1 worktree on the qsub command line).
+QLFM_ROOT=${QLFM_ROOT:-/lus/eagle/projects/LArTPC_FM/jpeterso/fm4npp-lartpc-wt-abl1/multi-modal-qlmatch}
+source $QLFM_ROOT/scripts/abl1_common.sh
+cd $QLFM_ROOT
+mkdir -p $ABL/smoke $ABL/logs $ABL/tasks
+export JOB_T0=$(/bin/date +%s)
+status 0 "job started ($PBS_JOBID) queue=${PBS_QUEUE}"
+check_code 0 || { echo "$(/bin/date +%F_%T) code check failed: see STATUS" > $ABL/GATE_FAIL; exit 3; }
+fail() { echo "$*" > $ABL/GATE_FAIL; status 0 "GATE_FAIL: $*"; exit 1; }
+SMK=$ABL/smoke
+if [ -f $ABL/GATE_OK ]; then
+  status 0 "GATE_OK already present; skipping gates"
+else
+  rm -f $ABL/GATE_FAIL
+  # ---- gate 1: unit tests (CPU) -------------------------------------------------------------------------------------------
+  $PY tests/test_abl1.py > $ABL/logs/s0_tests.log 2>&1 || fail "gate1: tests/test_abl1.py failed (see logs/s0_tests.log)"
+  for t in tests/test_a1r2.py tests/test_a1_light.py; do   # regressions of earlier rounds: informative only
+    $PY $t >> $ABL/logs/s0_tests_regress.log 2>&1 || status 0 "note: $t failed in the pimm venv (see logs/s0_tests_regress.log)"
+  done
+  status 0 "gate1 unit tests passed"
+  # ---- smoke splits (small subsets of the real splits) ---------------------------------------------------------------------
+  $PY - <<PYEOF || fail "smoke splits: python failed"
+import numpy as np
+s = np.load("$SPLITS"); r = np.random.default_rng(0)
+pick = lambda a, n: np.sort(r.permutation(a)[:n])
+np.savez("$SMK/splits_smoke.npz", pre_smoke=pick(s["pre_f0.90"], 4000), val=pick(s["val"], 1000), test=pick(s["test"], 1000),
+         **{"lab_f0.01": pick(s["lab_f0.01"], 1500)})
+PYEOF
+  # ---- gate 2: GPU checks (zero-init equality of the stems, old checkpoints strict, loader blob assertion) ----------------
+  CUDA_VISIBLE_DEVICES=0 $PY scripts/abl1_check_smoke.py --stage gpu > $ABL/logs/s0_check_gpu.log 2>&1 \
+    || fail "gate2: abl1_check_smoke.py --stage gpu failed (see logs/s0_check_gpu.log)"
+  status 0 "gate2 GPU checks passed"
+  # ---- gate 3: per arm pretrain smoke (4 ranks) + fine-tune smoke ------------------------------------------------------------
+  NA=$(head -1 $PBS_NODEFILE); echo $NA > $ABL/tasks/hosts_smoke
+  i=0
+  for arm in $ARMS; do
+    out=$SMK/pre/$arm
+    if [ ! -f $out/SMOKE_OK ]; then
+      rm -rf $out; mkdir -p $out
+      status 0 "smoke pretrain $arm started"
+      ( export MASTER_ADDR=$NA MASTER_PORT=$((29700+i))
+        mpiexec -n 4 --ppn 4 --hostfile $ABL/tasks/hosts_smoke --cpu-bind depth -d 8 env QLFM_DETECTOR=sbnd QLFM_ROOT=$QLFM_ROOT \
+          PYTHONPATH=$QLFM_ROOT $PY -u -m qlfm.train_pretrain --out $out $(pre_args $arm) \
+          --splits $SMK/splits_smoke.npz --subset pre_smoke --steps 200 --val-every 100 --n-val 256 --log-every 20 \
+          --time-limit 15 < /dev/null 2>&1 | grep -v -E "Warn|bind: warning" > $out/stdout.log )
+      [ -f $out/fm.pt ] && [ -f $out/log.jsonl ] && [ -f $out/done ] || fail "gate3: smoke pretrain $arm produced no fm.pt/done (see $out/stdout.log)"
+      touch $out/SMOKE_OK
+    fi
+    i=$((i+1))
+  done
+  status 0 "smoke pretrains done; fine-tune smokes"
+  g=0
+  for arm in $ARMS; do
+    d=$SMK/down/${arm}_finetune_s0
+    if [ ! -f $d/metrics.json ]; then
+      rm -rf $d; mkdir -p $d
+      ( CUDA_VISIBLE_DEVICES=$g $PY -m qlfm.train_multitask --mode finetune --fm $SMK/pre/$arm/fm.pt --backbone qlfm --late-light 0 \
+          --pmt-pos v2 --charge-stem $(arm_stem $arm) --label-frac 0.01 --seed 0 --max-steps 100 --eval-every 50 --n-test 300 \
+          --n-test-light 300 --n-val 100 --corpus $CORPUS --splits $SMK/splits_smoke.npz --domain sim --time-limit 12 \
+          --out $d < /dev/null > $d/run.log 2>&1 ) &
+    fi
+    g=$((g+1))
+  done
+  wait
+  for arm in $ARMS; do [ -f $SMK/down/${arm}_finetune_s0/metrics.json ] || fail "gate3: smoke fine-tune $arm failed (see smoke/down/${arm}_finetune_s0/run.log)"; done
+  $PY scripts/abl1_check_smoke.py --stage results --smoke $SMK > $ABL/logs/s0_check_results.log 2>&1 \
+    || fail "gate3: smoke results check failed: $(tail -n 3 $ABL/logs/s0_check_results.log | tr '\n' ' ')"
+  { echo "$(/bin/date +%F_%T) job $PBS_JOBID code $(git -C $QLFM_ROOT rev-parse HEAD)"; cat $SMK/throughput.txt; } > $ABL/GATE_OK
+  status 0 "GATE_OK ($(tr '\n' ';' < $SMK/throughput.txt))"
+fi
+if [ $CHAIN_MODE = 1 ]; then status 0 "chain mode: stages 1-3 already queued by abl1_submit.sh"; exit 0; fi
+rc=0
+for arm in $ARMS; do
+  [ -f $ABL/pre/$arm/done ] && continue
+  ARM=$arm submit_stage 1 $arm 0 > /dev/null || rc=4
+done
+[ $rc -eq 0 ] || status 0 "FAILED: cannot submit some stage-1 jobs (retry: abl1_submit.sh --resume from a login node)"
+exit $rc

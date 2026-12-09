@@ -21,7 +21,7 @@ class FMCfg:
     pos_freq: int = 10
     tok: TokCfg = field(default_factory=TokCfg)
     # #16 options; the defaults reproduce the models before #16
-    charge_stem: str = "mlp"   # mlp | cnn (sparse-conv stem, needs spconv)
+    charge_stem: str = "mlp"   # mlp | cnn (sparse-conv stem, needs spconv) | hybrid (architecture ablation round 1)
     pos3d: bool = False        # 3D position embedding of charge tokens from the Wire-Cell blobs of their hits
     light_tok: str = "pmt"     # pmt (16-bin profile per PMT) | flash (one in-beam OpFlash token) | pmt_flash
     pmt_pos: str = "v1"        # v1 | v2 (geometry scales + TPC-side embedding)
@@ -80,8 +80,11 @@ class FM(nn.Module):
         return (img, b["hit_wire"], b["hit_time"], torch.log1p(b["hit_q"].clamp(min=0) / tok.q_scale),
                 b["hit_rms"] / tok.rms_scale)
 
-    def embed(self, ct, lt, b=None):
-        xc, h_hit = self.charge(ct, self.stem_input(b) if b is not None else None)
+    def embed(self, ct, lt, b=None, mc=None):
+        """mc (bool [Nt], optional): masked charge tokens. Given, the stem only sees hits of visible tokens: masked hits
+        and hits dropped by the token cap (hit2tok < 0) never reach it (they get a zero stem term)."""
+        vis = None if mc is None else ct.hit_keep & ~mc[ct.hit2tok.clamp(min=0)]
+        xc, h_hit = self.charge(ct, self.stem_input(b) if b is not None else None, vis)
         xc = xc + self.modality.weight[0]
         xl = None
         if lt is not None:
@@ -160,6 +163,7 @@ class MAECfg:
     # alone cannot give (v06 test: blob-vs-truth x residual 0.16 cm median for nu hits, 75 cm for cosmic hits);
     # "xyz" adds x (learnable only with the light)
     aux3d_dims: str = "yz"
+    stem_visible_only: bool = False   # the charge stem sees only hits of visible (unmasked, uncapped) tokens
 
 
 class MAE(nn.Module):
@@ -212,8 +216,8 @@ class MAE(nn.Module):
         fm, n = self.fm, b["n_events"]
         ct, lt = fm.tokenize(b)
         bt = fm.tokenize_blob(b)
-        xc, xl, h_hit = fm.embed(ct, lt, b)
-        mc = self.charge_mask(ct, n)
+        mc = self.charge_mask(ct, n)           # before the embedding: the stem may only see visible hits
+        xc, xl, h_hit = fm.embed(ct, lt, b, mc if self.cfg.stem_visible_only else None)
         ml, lmode = self.light_mask(lt, n) if lt is not None else (None, None)
 
         # ---- blob tokens: the nexus term only pools hits of visible charge tokens (no leak of masked charge) ----
