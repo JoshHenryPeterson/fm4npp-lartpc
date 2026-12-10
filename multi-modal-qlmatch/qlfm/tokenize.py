@@ -174,15 +174,16 @@ class FlashTokens:
 
 def tokenize_flash(fl_pmt, fl_t, fl_pe, mode="flash"):
     """fl_pmt [B, N_PMT] per-PMT PE of the event's brightest in-window flash (cache ev_fl_pmt), fl_t [B] its time
-    (us, beam clock; < -1e3 when there is none), fl_pe [B] its total PE.
+    (us, beam clock), fl_pe [B] its total PE. No flash: the converter (data/convert.py) writes fl_t = -1 and zero PE
+    (the old < -1e3 time sentinel is still accepted); has = (fl_t > -1e3) & (fl_pe > 0), and time / PE features are 0 then.
     mode "flash": one token per event = (log1p PE per PMT, time / 3 us, log1p total, has-flash);
     mode "pmt_flash": one token per PMT = (log1p PE of that PMT in the flash, log1p total, has-flash)."""
     B = fl_pmt.shape[0]
     dev = fl_pmt.device
-    has = (fl_t > -1e3).float()
+    has = ((fl_t > -1e3) & (fl_pe > 0)).float()
     t = torch.where(has > 0, fl_t.float(), torch.zeros_like(fl_t, dtype=torch.float32)) / 3.0
-    lp = torch.log1p(fl_pmt.float().clamp(min=0))
-    lt = torch.log1p(fl_pe.float().clamp(min=0))
+    lp = torch.log1p(fl_pmt.float().clamp(min=0)) * has[:, None]
+    lt = torch.log1p(fl_pe.float().clamp(min=0)) * has
     if mode == "flash":
         feat = torch.cat([lp, t[:, None], lt[:, None], has[:, None]], 1)
         return FlashTokens(feat=feat, evt=torch.arange(B, device=dev))
