@@ -1,0 +1,45 @@
+#!/bin/bash
+#PBS -A LArTPC_FM
+#PBS -r y
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+# generic-nu-sel FM inference (fm4npp-lartpc #18): every GPU of every node takes one shard of each event list.
+# qsub -q debug -l select=1:system=polaris -l walltime=01:00:00 \
+#      -v RUN=<run dir>,PICK=<pick dir>,OUT=<out dir>[,NSHARD=<shards per list>] infer.pbs
+# Then wc_events.py for both lists (OUT/sim_wc.npz, OUT/off_wc.npz); WC_EVENTS=0 skips it (same lists, other model).
+# PICK holds sim.npy / off.npy (pick.py); outputs OUT/{sim,off}/shard_K_of_N.npz. Finished shards are skipped, so a
+# rerun (or a second job with the same NSHARD) continues where the first stopped.
+source /lus/eagle/projects/neutrinoGPU/yuhw/fm4npp-lartpc/multi-modal-qlmatch/scripts/env.sh
+G=/lus/eagle/projects/neutrinoGPU/yuhw/fm4npp-lartpc/multi-modal-qlmatch/generic-nu-sel
+C=$QLFM_WORK/cache
+NN=$(sort -u $PBS_NODEFILE | wc -l)
+NSHARD=${NSHARD:-$((NN * 4))}
+cat > $OUT.node.sh <<EOF
+#!/bin/bash
+source /lus/eagle/projects/neutrinoGPU/yuhw/fm4npp-lartpc/multi-modal-qlmatch/scripts/env.sh
+export QLFM_DETECTOR=sbnd PIMM_ROOT=\$QLFM_WORK/tools/pimm
+r=\${PALS_RANKID:-\${PMI_RANK:-0}}
+for g in 0 1 2 3; do
+  ( for k in \$(seq \$((r * 4 + g)) $((NN * 4)) \$(( $NSHARD - 1 ))); do
+      CUDA_VISIBLE_DEVICES=\$g \$QLFM_WORK/tools/pimm/.venv/bin/python $G/infer.py --run $RUN --corpus $C/sbnd_m/bnb \
+        --events $PICK/sim.npy --out $OUT/sim --shard \$k/$NSHARD
+      CUDA_VISIBLE_DEVICES=\$g \$QLFM_WORK/tools/pimm/.venv/bin/python $G/infer.py --run $RUN \
+        --corpus $C/sbnd_data_m/bnb-opendata,$C/sbnd_data_m/offbeam-intime-run1 \
+        --events $PICK/off.npy --out $OUT/off --shard \$k/$NSHARD
+    done ) > $OUT/log/\$(hostname)_gpu\$g.log 2>&1 &
+done
+wait
+EOF
+mkdir -p $OUT/log $OUT/sim $OUT/off
+T0=$(date +%s)
+mpiexec -n $NN --ppn 1 --cpu-bind none bash $OUT.node.sh
+echo "inference $(( ($(date +%s) - T0) / 60 )) min"
+# Wire-Cell event-level reconstruction of the same events (CPU, head node)
+D=/lus/eagle/projects/LArTPC_FM/yuhw/fm4npp-lartpc-data
+T1=$(date +%s)
+[ "${WC_EVENTS:-1}" = "0" ] && { echo "WC_EVENTS=0: skip wc_events"; exit 0; }
+$PY $G/wc_events.py --h5 "$D/sbnd-bnb-cv/v06/*.h5" --infer $OUT/sim --out $OUT/sim_wc.npz &
+$PY $G/wc_events.py --h5 "$D/sbnd-data-offbeam-intime-run1/v06/*.h5" --infer $OUT/off --out $OUT/off_wc.npz &
+wait
+echo "wc_events $(( ($(date +%s) - T1) / 60 )) min"
+echo "done $(date -u)"

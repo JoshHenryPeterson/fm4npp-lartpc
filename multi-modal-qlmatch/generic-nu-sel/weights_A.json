@@ -1,0 +1,7 @@
+{
+ "source": "Option A (default, #18): X. Ning, BDT retraining (25 Nov 2026) p3: f = 0.0725 (share of spills with a nu interaction), spills per POT = 2,373,461 / 9.569e18 (beam-on Run 1 + Run 3). Exposure of the chosen events (POT, gates) comes from pick.py (--pick); the per-event averages below are only a fallback.",
+ "pot_per_sim_event": 54671100000000.0,
+ "gates_per_off_event": 50.8955,
+ "f": 0.0725,
+ "spills_per_pot": 2.4803647194064166e-13
+}

@@ -1,0 +1,417 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{default}
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{itemize items}[circle]
+\setbeamerfont{frametitle}{size=\normalsize,series=\bfseries}
+\setbeamercolor{frametitle}{fg=blue!50!black}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\newcommand{\fitw}[1]{\resizebox{\linewidth}{!}{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\good}[1]{{\color{green!45!black}\textbf{#1}}}
+\newcommand{\bad}[1]{{\color{red!70!black}\textbf{#1}}}
+\newcommand{\gh}{https://github.com/HaiwangYu/fm4npp-lartpc}
+\newcommand{\iss}[1]{\href{\gh/issues/#1}{\color{blue!60!black}\##1}}
+\newcommand{\bee}{https://www.phy.bnl.gov/twister/bee/set/4ba50e88-b59d-42bb-871f-f476ed82eb0c/event}
+\newcommand{\beelink}[2]{\href{\bee/#1/}{\color{blue!60!black}#2}}
+
+\title{Instance-clustering head against split objects in SBND real data}
+\subtitle{fm4npp-lartpc \#19}
+\date{7 December 2026}
+
+\begin{document}
+
+%---------------------------------------------------------------------
+\begin{frame}
+  \titlepage
+  \vspace{-12pt}
+  \centering\footnotesize
+  \begin{tabular}{l}
+    Issue \iss{19}; code \code{34eb856}, deck slide 5e \code{724dbe1}; BEE set
+    \href{\bee/list/}{\color{blue!60!black}4ba50e88}
+  \end{tabular}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{Outline}
+  \begin{enumerate}\setlength{\itemsep}{6pt}
+    \item The issue: one track, two labels
+    \item What we built: models (\code{fm}, \code{fmi}), the new head, its target, the data
+    \item Results: split objects, $\nu$ tagging, the two hand-scanned events
+    \item Major findings and the open choice
+    \item BEE layers \code{wc12} / \code{wc13}, and why event 4 shows nothing in \code{wc12}
+  \end{enumerate}
+\end{frame}
+
+%=====================================================================
+\section{Issue}
+\begin{frame}{1. The issue: one track, two labels}
+  \small
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \begin{itemize}\setlength{\itemsep}{4pt}
+        \item Hand scan of the 40-event real-data BEE set (R1rw, layer \code{fm}): some tracks are broken in two.
+          Part of one Wire-Cell cluster is tagged $\nu$, the rest cosmic.
+        \item Examples:
+          \begin{itemize}
+            \item \beelink{4}{event 4} (off-beam): cluster 13, 18\% of its charge tagged $\nu$
+            \item \beelink{28}{event 28} (beam-on): cluster 15, 2\% tagged $\nu$
+          \end{itemize}
+        \item Cause: the FM classifies each \emph{hit} independently (T1 head). Nothing in the model says that hits of one
+          particle belong together.
+        \item Idea: add a head that learns which hits belong to the same interaction (instance clustering), and use it
+          to make the $\nu$ labels consistent within an object.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \footnotesize
+      \textbf{How we count it} (on 3,000 held-out beam-on events):
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item take every Wire-Cell cluster with $\geq$30 hits and some FM-$\nu$ charge;
+        \item \emph{split} = the FM-$\nu$ charge fraction is between 0.1 and 0.9.
+      \end{itemize}
+      \vspace{4pt}
+      \textbf{Baseline (R1rw, 3 seeds):}
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item 9.9\% of such clusters are split,
+        \item 103 split clusters per 1,000 beam-on events.
+        \item Before the real-data fine-tune (F1): 22\%, 506 per 1,000.
+      \end{itemize}
+      \vspace{4pt}
+      In simulation the same is measured on \emph{true} interactions (G4), which is independent of Wire-Cell's clustering.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%=====================================================================
+\section{Work}
+\begin{frame}{2. Models: what are \code{fm} and \code{fmi}? (no new pre-training)}
+  \small
+  \centering
+  \begin{tikzpicture}[node distance=6mm and 9mm, >=Stealth,
+      box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=11mm, text width=33mm},
+      newb/.style={box, draw=blue!60!black, fill=blue!6, line width=0.8pt},
+      oldb/.style={box, draw=black!50, fill=black!3}]
+    \node[oldb] (pre) {\textbf{pre\_p3rw} (pre-training)\\ SBND sim, masked charge + light,\\ random-width hits};
+    \node[oldb, right=of pre, yshift=9mm] (f1) {\textbf{F1}: sim fine-tune\\ T1--T5, 1\% labels};
+    \node[oldb, right=of f1] (r1) {\textbf{R1rw} = BEE \code{fm}\\ real-data fine-tune,\\ Wire-Cell labels};
+    \node[newb, right=of pre, yshift=-9mm] (f1i) {\textbf{F1i}: sim fine-tune\\ T1--T5 \textbf{+ inst} (truth)};
+    \node[newb, right=of f1i] (r1i) {\textbf{R1rwi} = BEE \code{fmi}\\ real-data fine-tune,\\ hit, evt\_nu, light \textbf{+ inst} (WC)};
+    \draw[->] (pre.east) -- (f1.west);
+    \draw[->] (pre.east) -- (f1i.west);
+    \draw[->] (f1) -- (r1);
+    \draw[->] (f1i) -- (r1i);
+  \end{tikzpicture}\\[6pt]
+  \begin{itemize}\setlength{\itemsep}{3pt}
+    \item \textbf{Same pre-trained backbone} as R1rw (\code{pre\_p3rw}: 34k steps on simulated BNB, $\nu_e$CC, NC$\Delta$
+      radiative; light tokens on; per-event random hit-width factor). Pre-training was not changed or rerun.
+    \item \code{fmi} differs from \code{fm} only by the extra head (``i'' = instance), trained in \emph{both} fine-tune
+      stages. Same recipe otherwise: steps, learning rate, random-width in the sim fine-tune, native widths on data, seeds 0--2.
+    \item Every other head (T1 hit, T2 event $\nu$, light, \dots) is unchanged and trained jointly with the new head.
+  \end{itemize}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{3. The new head (T6 \code{inst})}
+  \small
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \textbf{Design}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item \code{InstHead}: same inputs as the T1 hit head (the hit's own feature + the normalised feature of the
+          token it sits in), MLP (hidden 128) $\to$ an \textbf{8-d embedding per hit}.
+        \item \textbf{Discriminative loss} (De Brabandere et al.\ 2017), per event:
+          \begin{itemize}
+            \item pull: hits within $\delta_v = 0.5$ of their instance mean are free, beyond are pulled in;
+            \item push: instance means closer than $2\delta_d = 3$ are pushed apart;
+            \item small regulariser (0.001) on the means.
+          \end{itemize}
+        \item At most 2,048 random hits per event enter the loss.
+        \item Test metric: \emph{pair AUC} --- does embedding distance separate same-instance from different-instance hit pairs?
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \textbf{How it is used at inference} (\code{qlfm/eval\_inst.py})
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item \textbf{none}: T1 output as is ($p_\nu > 0.5$ per hit); the head only shapes the shared backbone.
+        \item \textbf{own embedding}: greedy clustering in the embedding (seed = highest-charge free hit, radius
+          $\delta_d$, recentre); each cluster gets the charge-weighted mean $p_\nu$ of its hits.
+        \item \textbf{WC-cluster vote} (no head needed): charge-weighted mean $p_\nu$ over each Wire-Cell cluster.
+      \end{itemize}
+      \vspace{3pt}
+      \textbf{Pair AUC on the test set}: 0.996 (simulation, vs truth), 0.986 (real data, vs Wire-Cell clusters).
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{4. Head target: truth in simulation, Wire-Cell clusters on real data}
+  \small
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \textbf{Simulation (F1i): truth}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item One instance per \emph{interaction}: the $\nu$ interaction (all its particles), or one cosmic primary with
+          all its secondaries.
+        \item Per hit: its highest-charge Wire-Cell blob $\to$ the blob's dominant G4 track $\to$ that track's
+          $\nu$ index, else its G4 primary ancestor.
+        \item The ancestor (\code{track\_table.ancestor\_trackid}) was added to all 60 sim cache shards
+          (\code{scripts/add\_trk\_ancestor.py}); the cached mother chain breaks where mothers were not saved.
+        \item Checks: 95--100\% of hit charge gets an instance; the $\nu$ instance holds 97\% (median) of the true-$\nu$
+          charge and is 96\% pure.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \textbf{Real data (R1rwi): Wire-Cell reco clusters}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item No truth on data. Instance = the Wire-Cell cluster of the hit's highest-charge blob (\code{wc\_blob\_table.cluster\_id}).
+        \item This also covers cosmic clusters, not only $\nu$ candidates.
+        \item Check: inside one cluster, the minority Wire-Cell $\nu$-label charge is 1.2\% (hits shared at boundaries).
+        \item Caveat: the head then learns Wire-Cell's clustering, mistakes included.
+      \end{itemize}
+      \vspace{4pt}
+      Evaluation reports both: \emph{truth split} in simulation and \emph{WC-cluster split} on data.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{5. Data for training, validation and test}
+  \footnotesize
+  \centering
+  \fitw{\begin{tabular}{llllll}
+    \toprule
+    stage & samples & labels & train events & val / test & steps \\
+    \midrule
+    pre\_p3rw (unchanged) & SBND sim: BNB CV, $\nu_e$CC, NC$\Delta$ rad. & none (self-supervised) & full sim train split & --- & 34k, bs 16 \\
+    F1 / \textbf{F1i} & same sim samples & truth T1--T5 (+ \textbf{inst} truth) & 7,380 (1\% labels) & 2,000 / 10,000 & 6k, bs 32 \\
+    R1rw / \textbf{R1rwi} & real: BNB beam-on (open data) + off-beam in-time Run 1 & Wire-Cell: hit, evt\_nu (+ \textbf{inst} = WC clusters); light & 102,979 & 2,000 / 10,000 & 3k, lr $10^{-4}$ \\
+    \midrule
+    \#19 evaluation & held-out sim / beam-on / off-beam & truth (sim), Wire-Cell (data) & --- & 3,000 each & --- \\
+    \bottomrule
+  \end{tabular}}\\[8pt]
+  \raggedright
+  \begin{itemize}\setlength{\itemsep}{3pt}
+    \item The splits are the existing ones (\code{splits\_sbnd\_full.npz}, \code{splits\_sbnd\_data.npz}); the 3,000-event
+      evaluation lists are drawn from their test parts.
+    \item Wire-Cell hit labels on data = stages 1--2 $\nu$ candidates of at least 15 cm (same as R1rw; see \S\,10--12).
+    \item 3 seeds per model, all numbers are seed means. Cost of the round: $\approx$6--7 node-hours on Polaris.
+  \end{itemize}
+\end{frame}
+
+%=====================================================================
+\section{Results}
+\begin{frame}{6. Result: split objects vs $\nu$-hit quality}
+  \centering
+  \includegraphics[width=0.86\linewidth]{../figures/inst/split_vs_t1.png}\\[2pt]
+  \footnotesize\raggedright
+  Left: fewer is better. Right: higher is better (truth T1 on 3,000 held-out simulated events).
+  The head lowers splits at every stage; the WC-cluster vote removes WC-cluster splits by construction.
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{7. Result table (mean of seeds 0--2)}
+  \centering\footnotesize
+  \fitw{\begin{tabular}{llcccccc}
+    \toprule
+    & & \multicolumn{2}{c}{beam-on: WC clusters} & \multicolumn{2}{c}{simulation} & beam-on & off-beam \\
+    model & smoothing & split & per 1k ev & truth split & T1 F1 & FM $\nu$ inside WC $\nu$ & $\nu$ share of charge \\
+    \midrule
+    R1rw (\code{fm}) & none & 0.099 & 103 & 0.120 & 0.936 & 0.951 & 0.057\% \\
+    R1rw & WC-cluster vote & 0 & 0 & 0.105 & \good{0.944} & \good{0.965} & 0.047\% \\
+    R1rwi (\code{fmi}) & none & 0.091 & 94 & 0.117 & 0.940 & 0.951 & 0.055\% \\
+    R1rwi & own embedding & \good{0.050} & \good{51} & 0.103 & 0.933 & 0.946 & 0.049\% \\
+    R1rwi & WC-cluster vote & 0 & 0 & 0.109 & \good{0.945} & \good{0.963} & 0.043\% \\
+    \midrule
+    F1 (sim only) & none & 0.223 & 506 & 0.173 & 0.925 & 0.887 & \bad{3.9\%} \\
+    F1i (sim only) & none & 0.172 & 278 & 0.137 & 0.926 & 0.913 & 1.2\% \\
+    F1i (sim only) & own embedding & 0.079 & 119 & \good{0.082} & 0.930 & 0.907 & 0.9\% \\
+    \bottomrule
+  \end{tabular}}\\[6pt]
+  \raggedright
+  \begin{itemize}\setlength{\itemsep}{2pt}
+    \item Fine-tune test sets (10k events): R1rwi T1 F1 vs Wire-Cell 0.834--0.835 (R1rw 0.832--0.833);
+      F1i truth T1 F1 0.966--0.967 (F1 0.964--0.965).
+    \item Status-deck slide-16 metrics, R1rwi vs R1rw: sim T1 0.948--0.949 vs 0.943--0.948; data-like widths 0.950--0.952 vs
+      0.948--0.950; WC $\nu$ charge tagged 0.840--0.845 vs 0.837--0.841; off-beam $\nu$ 0.068--0.093\% vs 0.068--0.079\%;
+      beam-on selected 50.9--52.1\% vs 50.9--51.7\%. \textbf{Nothing gets worse.}
+  \end{itemize}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{8. The two hand-scanned events}
+  \small
+  \centering
+  \begin{tabular}{lllcccc}
+    \toprule
+    event & sample & object & \multicolumn{2}{c}{$\nu$ charge fraction} & \multicolumn{2}{c}{FM event score} \\
+    & & & R1rw & R1rwi & R1rw & R1rwi \\
+    \midrule
+    \beelink{4}{4} & off-beam & WC cluster 13 & 0.18 & \good{0.00} & 0.73 & \good{0.31} \\
+    \beelink{28}{28} & beam-on & WC cluster 15 & 0.02 & 0.00 & 0.51 & 0.20 \\
+    \bottomrule
+  \end{tabular}\\[8pt]
+  \raggedright
+  \begin{itemize}\setlength{\itemsep}{4pt}
+    \item \textbf{Event 4: fixed.} The cosmic (a stopping muon, see \S\,11) is no longer partly $\nu$, and the off-beam
+      event drops below the selection threshold.
+    \item \textbf{Event 28: no longer split, but in the other direction.} The whole cluster is now cosmic, while Wire-Cell
+      calls it $\nu$. Consistent object, opposite verdict to Wire-Cell.
+    \item Over all 40 display events (raw R1rw vs R1rwi, no smoothing): split clusters 34 $\to$ 30.
+    \item Compare in BEE: layers \code{fm}/\code{fm-nu} (R1rw), \code{fmi}/\code{fmi-nu} (R1rwi), \code{wc12}, \code{wc13};
+      same event numbering as the earlier set e1bf8f31.
+  \end{itemize}
+\end{frame}
+
+%=====================================================================
+\section{Findings}
+\begin{frame}{9. Major findings}
+  \small
+  \begin{enumerate}\setlength{\itemsep}{5pt}
+    \item \textbf{The head alone helps a little, and nothing gets worse.} After the real-data fine-tune: splits
+      0.099 $\to$ 0.091, sim T1 +0.004, the other metrics equal or slightly better. The gain is small because the Wire-Cell
+      labels used in that fine-tune are already constant within each cluster.
+    \item \textbf{The head's own clustering halves the splits} (0.050; 103 $\to$ 51 per 1,000 beam-on events), at a small
+      cost in hit accuracy (T1 0.940 $\to$ 0.933): it sometimes merges a $\nu$ with a cosmic that touches it.
+    \item \textbf{Simplest fix, no retraining: average $p_\nu$ over each Wire-Cell cluster.} Best hit numbers
+      (T1 0.944--0.945, 0.963--0.965 inside WC $\nu$), but it inherits Wire-Cell's clustering mistakes: 10--11\% of true
+      interactions stay split in simulation.
+    \item \textbf{The head matters much more without the real-data fine-tune.} Sim-only model: off-beam $\nu$ charge
+      3.9\% $\to$ 1.2\% (0.9\% with its own clustering), truth split 0.173 $\to$ 0.082.
+    \item The head learns instances well (pair AUC 0.996 sim, 0.986 data); the limit is how its clusters are turned into labels.
+  \end{enumerate}
+  \vspace{4pt}
+  \textbf{Open choice:} WC-cluster vote (best numbers, depends on Wire-Cell), R1rwi + own embedding (fewest splits,
+  independent of Wire-Cell), or both (vote where Wire-Cell has a cluster, embedding otherwise).
+\end{frame}
+
+%=====================================================================
+\section{BEE}
+\begin{frame}{10. BEE layers \code{wc12} and \code{wc13}}
+  \footnotesize
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \textbf{Wire-Cell $\nu$ selection in this production} (\code{TaggerCheckNeutrino}, SBND \code{clus.jsonnet}):
+      \begin{enumerate}\setlength{\itemsep}{2pt}
+        \item[1.] Imaging + clustering.
+        \item[2.] Charge--light matching: only clusters matched to a flash in the beam window ([0.2, 2.2)\,µs); one candidate
+          per flash bundle. \textbf{Before the candidate is written, the clustering-stage taggers veto it}: TGM
+          (through-going), \textbf{STM (stopping muon)}, light mismatch (\code{lm\_flag}). An untagged main $\geq$15\,cm
+          survives the veto.
+        \item[3.] PR cosmic tagger: ten tests on each candidate (\code{cosmict\_flag}).
+      \end{enumerate}
+      \vspace{3pt}
+      \textbf{Layers} (same blob points as \code{fm}; colour = Wire-Cell cluster):
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item \code{wc12}: stages 1--2 = the ``NuCandidate'' label R1rw/R1rwi were fine-tuned on
+          (\code{wc\_hit\_table.wc\_nu\_index} $\geq$ 0).
+        \item \code{wc13}: the same, only candidates with \code{cosmict\_flag} = 0.
+        \item A blob is drawn if $\geq$ half of its hit charge carries the label.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \footnotesize
+      \textbf{The Wire-Cell \code{tagger\_*} layers} show every \emph{beam-matched main cluster before the veto}, with
+      \code{cluster\_id} = that tagger's flag (1 = tagged).\\[4pt]
+      So a cluster flagged in \code{tagger\_stm} is \textbf{vetoed at stage 2}: it never becomes a candidate and appears in neither
+      \code{wc12} nor \code{wc13}.\\[4pt]
+      This is not a convention of ours: Wire-Cell writes no candidate (\code{T\_tagger} row) for it. Checked on 1,000 BNB
+      CV and 67 data events: no selected main has the TGM, STM or light-mismatch flag (\code{docs/sbnd-realdata.md}).\\[4pt]
+      MicroBooNE's generic $\nu$ selection is the same: STM/TGM are part of the generic selection; the PR cosmic
+      tagger comes after.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{11. Event 4: why \code{wc12} is empty}
+  \footnotesize
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \beelink{4}{Event 4} = run 18529, subrun 1, event 230273 (off-beam). Two flash bundles in the beam window:\\[4pt]
+      \fitw{\begin{tabular}{lcccccc}
+        \toprule
+        WC cluster & length & flash (TPC) & time & STM & candidate? & \code{cosmict} \\
+        \midrule
+        13 (main) & 388\,cm & 6 (0) & 0.788\,µs & \bad{1} & no: vetoed & --- \\
+        17, 40 (assoc.) & 96, 1.3\,cm & 6 (0) & 0.788\,µs & 1, 0 & no (same bundle) & --- \\
+        9 (main) & \textbf{1.6\,cm} & 1000006 (1) & 0.785\,µs & 0 & \textbf{yes}, $\nu$ index 0 & 0 \\
+        \bottomrule
+      \end{tabular}}\\[5pt]
+      \code{tagger\_stm} in BEE: 4,225 points flagged (= cluster 13) and 6 points not flagged (= cluster 9).\\[3pt]
+      Geometry: cluster 13 enters at the top ($y = 199$\,cm), crosses the cathode and stops ($y = -142$\,cm), so both
+      TPCs see its light. Cluster 9 is 2 blobs at $x \approx 11$, $y \approx 171.7$, $z \approx 0.2$\,cm, right at the
+      upstream end of cosmic cluster 17 (TPC 1, reaches $y = 171.3$, $z = 0.9$\,cm). It was matched to the 2,771\,PE
+      TPC-1 flash, 4\,ns from the muon's TPC-0 flash: most likely a cosmic fragment taking the muon's TPC-1 light.
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \textbf{So:}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item \textbf{STM-tagged cluster 13 is correctly absent from both \code{wc12} and \code{wc13}}: the STM veto is
+          part of stage 2.
+        \item Wire-Cell's only candidate is the 1.6\,cm fragment 9, which passes stages 1--3 (\code{cosmict\_flag} = 0).
+          Raw Wire-Cell thus \emph{selects} this off-beam event (FM R1rwi does not: score 0.31).
+        \item \code{wc12}/\code{wc13} still show nothing: a main below 15\,cm is outside Wire-Cell's PR scope
+          (\code{in\_scope} = 0), gets no 2D footprint (\code{T\_proj\_data}) and so no hit labels. Our hit label
+          therefore has a 15\,cm floor; \code{wc\_event\_table} still lists the candidate.
+        \item The same rule is used in the R1rw/R1rwi fine-tune labels and in the \iss{18} WC rows, so \code{wc12} is
+          consistent with what the models were trained on.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{12. How common are such short-only candidates?}
+  \small
+  Survey of Wire-Cell candidates (\code{wc\_cluster\_table.wc\_nu\_index} $\geq$ 0) vs hits labelled in
+  \code{wc\_hit\_table}, first files of each data sample:\\[6pt]
+  \centering
+  \fitw{\begin{tabular}{lcccc}
+    \toprule
+    sample & events & with a WC candidate & \textbf{only short ($<$15\,cm) candidates} & out-of-scope candidate clusters: main / assoc. \\
+    \midrule
+    off-beam (15 files) & 701 & 74 & \bad{28} (4.0\% of events) & 28 / 23 \\
+    beam-on (4 files) & 200 & 96 & 0 & 0 / 32 ($\leq$4.4\,cm) \\
+    \bottomrule
+  \end{tabular}}\\[8pt]
+  \raggedright
+  \begin{itemize}\setlength{\itemsep}{3pt}
+    \item Short-only candidates are an off-beam effect: fragments of 0.5--14\,cm (median 1.8\,cm) matched to an
+      in-window flash. None of them gets hit labels (out of scope). They are
+      the 1--4\,cm candidates already noted in \iss{18} (``frequent in beam-off data, not selected'').
+    \item Raw Wire-Cell stage 1--2 (all \code{T\_tagger} rows) would pass these off-beam events; our \code{wc12} label does not.
+      The \iss{18} Wire-Cell beam-off pass rates (6.0\% for 1--2) use the $\geq$15\,cm label, so they are the
+      \emph{lower} (more favourable to Wire-Cell) number.
+    \item On beam-on, every candidate main is in scope; only 32 small associated pieces ($\leq$4.4\,cm) lack hit labels.
+  \end{itemize}
+  \vspace{2pt}
+  \textbf{Possible follow-up:} a BEE layer \code{wc-cand} with all candidates (blob-level \code{wc\_nu\_index}, no 15\,cm floor),
+  and/or a layer of all beam-matched clusters before the STM/TGM/LM veto.
+\end{frame}
+
+%---------------------------------------------------------------------
+\begin{frame}{13. Summary}
+  \small
+  \begin{itemize}\setlength{\itemsep}{6pt}
+    \item \textbf{Issue}: per-hit $\nu$ tagging breaks some objects in two (R1rw: 103 split Wire-Cell clusters per 1,000 beam-on events).
+    \item \textbf{Work}: new T6 instance head (8-d embedding, discriminative loss), trained in both fine-tune stages on the
+      same pre-trained backbone. Target = G4 interaction in simulation, Wire-Cell cluster on real data. Model R1rwi = BEE \code{fmi}.
+    \item \textbf{Findings}: head alone, small gain with no loss; with its own clustering, splits halve; averaging over Wire-Cell
+      clusters is the best simple fix; the head matters most before the real-data fine-tune. Event 4 fixed; event 28 now
+      fully cosmic.
+    \item \textbf{BEE}: \code{wc12} = Wire-Cell NuCandidate (after the STM/TGM/LM veto, $\geq$15\,cm), \code{wc13} =
+      + PR cosmic tagger. In event 4 the STM-tagged muon is correctly absent from both; Wire-Cell's own candidate there
+      is a 1.6\,cm fragment below the 15\,cm floor (4\% of off-beam events have only such candidates).
+    \item \textbf{Decision needed}: which smoothing to adopt (WC vote / own embedding / both); whether to add the
+      no-floor candidate layer to BEE.
+  \end{itemize}
+\end{frame}
+
+\end{document}

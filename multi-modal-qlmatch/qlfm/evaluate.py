@@ -103,6 +103,34 @@ def light_metrics(r, large_pe=LIGHT_LARGE_PE):
     return out
 
 
+def inst_metrics(r):
+    """T6 instance embedding (#19), on the sampled hits of each event (pred: embeddings, inst: instance, hit_evt):
+    pair AUC of -distance for same vs different instance (within events), and the share of pairs on the right side of
+    the clustering radius INST_DD (same instance closer, different instances farther)."""
+    from qlfm.data.labels import INST_DD
+    e, y, ev = r["pred"].astype(np.float32), r["inst"], r["hit_evt"]
+    rng = np.random.default_rng(0)
+    d_all, s_all = [], []
+    evs = np.unique(ev)
+    order = np.argsort(ev, kind="stable")
+    bounds = np.searchsorted(ev[order], evs)
+    for n_, g in enumerate(rng.permutation(len(evs))[:2000]):      # <= 2000 events x 100 hits
+        lo, hi = bounds[g], bounds[g + 1] if g + 1 < len(evs) else len(ev)
+        k = order[lo:hi]
+        if len(k) < 2:
+            continue
+        k = k[rng.permutation(len(k))[:100]]
+        i, j = np.triu_indices(len(k), 1)
+        d_all.append(np.linalg.norm(e[k[i]] - e[k[j]], axis=1))
+        s_all.append(y[k[i]] == y[k[j]])
+    d, s = np.concatenate(d_all), np.concatenate(s_all)
+    auc = roc_auc_score(s, -d) if s.any() and (~s).any() else float("nan")
+    acc_same = float((d[s] < INST_DD).mean()) if s.any() else float("nan")
+    acc_diff = float((d[~s] >= INST_DD).mean()) if (~s).any() else float("nan")
+    return dict(score=float(auc), pair_auc=float(auc), same_within_r=acc_same, diff_beyond_r=acc_diff,
+                n_pairs=int(len(d)), frac_same=float(s.mean()))
+
+
 def metrics_for(task, r):
     return {"hit": hit_metrics, "evt_nu": evt_nu_metrics, "flavor": flavor_metrics,
-            "energy": energy_metrics, "light": light_metrics}[task](r)
+            "energy": energy_metrics, "light": light_metrics, "inst": inst_metrics}[task](r)

@@ -25,9 +25,7 @@ hosts_*
 # round-2 tech-note build: event-display images are regenerated into the work dir (symlink) and the
 # compiled PDF is committed once, as docs/technote-round2.pdf
 multi-modal-qlmatch/docs/technote-round2-tex/displays
-multi-modal-qlmatch/docs/technote-round2-tex/technote-round2.pdf
-multi-modal-qlmatch/docs/technote-round3-tex/technote-round3.pdf
 multi-modal-qlmatch/docs/technote-round4-tex/displays
-multi-modal-qlmatch/docs/technote-round4-tex/technote-round4.pdf
-multi-modal-qlmatch/docs/sbnd-realdata-campaign-tex/sbnd-realdata-campaign.pdf
-multi-modal-qlmatch/docs/status-2026-11-25-tex/status-2026-11-25.pdf
+
+# compiled PDFs in the LaTeX build folders (the committed copy of each lives in docs/)
+multi-modal-qlmatch/docs/*-tex/*.pdf

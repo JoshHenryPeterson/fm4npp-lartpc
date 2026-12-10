@@ -25,9 +25,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from qlfm.data.dataset import Corpus, EventDataset, collate, to_device
-from qlfm.data.labels import EV_KEYS, HIT_NU_EDEP_MEV, N_OUT, event_labels
+from qlfm.data.labels import EV_KEYS, HIT_NU_EDEP_MEV, INST_DD, INST_DV, N_OUT, event_labels
 from qlfm.evaluate import metrics_for
-from qlfm.models.heads import AttnPool, HitHead, LateLight, LightHead, XFusion
+from qlfm.models.heads import AttnPool, HitHead, InstHead, LateLight, LightHead, XFusion
 from qlfm.ref import build_backbone
 from qlfm.train_downstream import layer_groups, light_target
 
@@ -51,10 +51,12 @@ def get_args(argv=None):
     ap.add_argument("--late-light", type=int, default=0, help="as train_downstream (2 = strong late fusion)")
     ap.add_argument("--hit-feat", default="native", choices=["native", "raw", "none"])
     ap.add_argument("--pimm-prep", default="matched", choices=["matched", "legacy"])
-    ap.add_argument("--width", default="native", choices=["native", "meas", "meas3d", "const", "sbnd"],
+    ap.add_argument("--width", default="native", choices=["native", "meas", "meas3d", "const", "sbnd", "sbnd_rand"],
                     help="hit widths in training and evaluation (#9): meas = simulated nu hits rescaled to data "
                          "(qlfm.eval_perturb w_meas; meas3d = Sunny's 3D factors), const = every hit the same width "
-                         "(no width information), sbnd = every SBND hit rescaled per plane to data (#14, F_SBND)")
+                         "(no width information), sbnd = every SBND hit rescaled per plane to data (#14, F_SBND), "
+                         "sbnd_rand = width-robust (#16): random per-event factor in training only "
+                         "(eval_perturb.random_width_sbnd); validation and test see unmodified widths")
     ap.add_argument("--domain", default="sim", choices=["sim", "real", "real_noVnorm"],
                     help="input domain in training and evaluation (A1 round 3; qlfm.eval_perturb.DOMAINS): real = "
                          "w_meas3d widths + l_comb80 light. Exclusive with --width. T5 targets stay native.")
@@ -65,6 +67,10 @@ def get_args(argv=None):
                          "wc_sbnd / wc0_sbnd (#14): SBND real data, T1 = hit on a WC nu-candidate footprint "
                          "(wc0: candidates passing the PR cosmic tagger), T2 = event has such a hit (ev_wc_any / "
                          "ev_wc0_any)")
+    ap.add_argument("--inst-src", default="auto", choices=["auto", "truth", "wc"],
+                    help="T6 inst target (#19): truth = G4 interaction through the Wire-Cell blobs (simulation), wc = "
+                         "Wire-Cell clusters (real data); auto = wc with --labels wc_sbnd/wc0_sbnd, else truth")
+    ap.add_argument("--inst-cap", type=int, default=2048, help="T6: at most this many hits per event in the loss")
     ap.add_argument("--init", default=None,
                     help="start from a finished multi-task run (RUN_DIR/best.pt: backbone and the heads of the "
                          "tasks trained here), e.g. a simulation fine-tune before fine-tuning on real data (#14)")
@@ -131,6 +137,10 @@ class MultiTaskModel(nn.Module):
                 heads[t] = HitHead(d, hit_dim, extra_dim=d if late_light else 0)
             elif t == "light":
                 heads[t] = LightHead(backbone.d)
+                for k, fn in (hit_extra or {}).items():
+                    a.setdefault(k, []).append(fn(b)[mh].cpu())
+            elif t == "inst":
+                heads[t] = InstHead(d, backbone.hit_dim if hit_feat == "native" else 0, out_dim=N_OUT["inst"])
             else:
                 heads[t] = AttnPool(d, out_dim=N_OUT[t])
         self.heads = nn.ModuleDict(heads)
@@ -149,7 +159,11 @@ class MultiTaskModel(nn.Module):
             return self.backbone(b)
 
     def forward(self, b):
-        if getattr(self, "width", "native") != "native":
+        if getattr(self, "width", "native") == "sbnd_rand":
+            if self.training:                       # #16: randomised widths in training; evaluation stays nominal
+                from qlfm.eval_perturb import random_width_sbnd
+                b = random_width_sbnd(b)
+        elif getattr(self, "width", "native") != "native":
             from qlfm.eval_perturb import perturb
             b = perturb(b, "w_" + self.width, 0.0)
         if getattr(self, "domain", "sim") != "sim":
@@ -171,10 +185,12 @@ class MultiTaskModel(nn.Module):
                 extra = lpool[b["hit_evt"]] if self.light is not None else None
                 h_hit = self.raw_hit(b) if self.raw_hit is not None else (o["h_hit"] if self.hit_feat == "native" else None)
                 out["hit"] = self.heads["hit"](h_hit, z, o["hit2tok"], extra)
+            if "inst" in self.tasks:
+                out["inst"] = self.heads["inst"](o["h_hit"] if self.hit_feat == "native" else None, z, o["hit2tok"])
             if self.light is not None:
                 z, evt = torch.cat([z.to(zl.dtype), zl]), torch.cat([evt, levt])
             for t in self.tasks:
-                if t not in ("hit", "light"):
+                if t not in ("hit", "light", "inst"):
                     out[t] = self.heads[t](z, evt, b["n_events"])
         if self.light_off_pass:
             self.backbone.light_on = False
@@ -186,7 +202,39 @@ class MultiTaskModel(nn.Module):
         return out
 
 
-def task_losses(out, b, lab, class_w):
+def _norm(x, eps=1e-8):
+    return torch.sqrt((x * x).sum(-1) + eps)       # no NaN gradient at 0
+
+
+def inst_loss(o, b, hit_ok, cap=2048):
+    """Discriminative loss (De Brabandere et al. 2017) of the T6 embeddings o (n_hits, D+1; last column = has token) on
+    the hits with hit_ok and an instance: pull every hit to within INST_DV of its instance mean, push the means of
+    different instances of the same event at least 2 INST_DD apart, small pull of the means to 0. Each event keeps at
+    most ~cap random hits. None if no event has a usable hit."""
+    e, inst, he = o[:, :-1], b["hit_inst"], b["hit_evt"]
+    m = hit_ok & (o[:, -1] > 0.5) & (inst >= 0)
+    if int(m.sum()) < 2:
+        return None
+    ne = torch.zeros(b["n_events"], device=e.device).index_add_(0, he[m], torch.ones_like(he[m], dtype=torch.float32))
+    keep = (cap / ne.clamp(min=1)).clamp(max=1)[he]
+    m = m & (torch.rand(len(m), device=e.device) < keep)
+    idx = m.nonzero().squeeze(1)
+    if len(idx) < 2:
+        return None
+    e, he = e[idx].float(), he[idx]
+    uk, k = torch.unique(he * (1 << 24) + inst[idx], return_inverse=True)
+    K = len(uk)
+    cnt = torch.zeros(K, device=e.device).index_add_(0, k, torch.ones_like(k, dtype=torch.float32))
+    mu = torch.zeros(K, e.shape[1], device=e.device).index_add_(0, k, e) / cnt[:, None]
+    pull_h = F.relu(_norm(e - mu[k]) - INST_DV) ** 2
+    pull = (torch.zeros(K, device=e.device).index_add_(0, k, pull_h) / cnt).mean()
+    kev = uk // (1 << 24)
+    same = (kev[:, None] == kev[None, :]) & ~torch.eye(K, dtype=torch.bool, device=e.device)
+    push = (F.relu(2 * INST_DD - _norm(mu[:, None, :] - mu[None, :, :])[same]) ** 2).mean() if same.any() else 0.0 * pull
+    return pull + push + 0.001 * _norm(mu).mean()
+
+
+def task_losses(out, b, lab, class_w, inst_cap=2048):
     """Per-task losses on the events of the batch eligible for each task (tasks without such events are skipped)."""
     g = b["gidx"]
     losses = {}
@@ -204,6 +252,10 @@ def task_losses(out, b, lab, class_w):
             tgt = (b["hit_nu_edep"][mh] > HIT_NU_EDEP_MEV).float()
             w = b["hit_q"][mh].clamp(min=1.0).log1p()
             losses[t] = (F.binary_cross_entropy_with_logits(o[mh], tgt, reduction="none") * w).sum() / w.sum()
+        elif t == "inst":
+            l = inst_loss(o, b, m[b["hit_evt"]], inst_cap)
+            if l is not None:
+                losses[t] = l
         else:
             if not m.any():
                 continue
@@ -219,8 +271,9 @@ def predict(model, loader, dev, sets, lab_np, hit_extra=None):
     """Predictions of every task on its own subset (sets[t]: sorted gidx array) of the union loader.
     hit_extra: optional {name: fn(batch) -> per-hit tensor}, returned as extra hit columns."""
     model.eval()
-    acc = {t: {"pred": [], "gidx": [], "hit_q": [], "hit_pnd": [], "hit_evt": [], "hit_tgt": [], "light_tgt": []}
-           for t in sets}
+    acc = {t: {"pred": [], "gidx": [], "hit_q": [], "hit_pnd": [], "hit_evt": [], "hit_tgt": [], "light_tgt": [],
+               "inst": []} for t in sets}
+    gen = torch.Generator(device=dev).manual_seed(0)
     for b in loader:
         b = to_device(b, dev)
         with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -242,6 +295,14 @@ def predict(model, loader, dev, sets, lab_np, hit_extra=None):
                 a["hit_evt"].append(g[b["hit_evt"]][mh].cpu())
                 for k, fn in (hit_extra or {}).items():
                     a.setdefault(k, []).append(fn(b)[mh].cpu())
+            elif t == "inst":                     # <= ~256 random hits with an instance per event
+                he = b["hit_evt"]
+                mh = sel[he] & (o[:, -1] > 0.5) & (b["hit_inst"] >= 0)
+                ne = torch.zeros(b["n_events"], device=dev).index_add_(0, he[mh], torch.ones_like(o[mh, 0]))
+                mh &= torch.rand(len(mh), device=dev, generator=gen) < (256 / ne.clamp(min=1)).clamp(max=1)[he]
+                a["pred"].append(o[mh, :-1].half().cpu())
+                a["inst"].append(b["hit_inst"][mh].cpu())
+                a["hit_evt"].append(g[he][mh].cpu())
             elif t == "light":
                 a["pred"].append(o[sel].half().cpu())
                 a["light_tgt"].append(light_target(b)[sel].half().cpu())
@@ -253,7 +314,7 @@ def predict(model, loader, dev, sets, lab_np, hit_extra=None):
     for t, a in acc.items():
         gidx = torch.cat(a["gidx"]).numpy()
         r = {"gidx": gidx, "pred": torch.cat(a["pred"]).numpy()}
-        if t in ("hit", "light"):
+        if t in ("hit", "light", "inst"):
             r.update({k: torch.cat(v).numpy() for k, v in a.items() if v and k not in ("pred", "gidx")})
         else:
             r["y"] = lab_np[t][1][gidx]
@@ -281,11 +342,12 @@ def main(argv=None):
         lab_np["hit"] = (wc_ok, None)
         lab_np["evt_nu"] = (wc_ok, gen)
     if args.labels in ("wc_sbnd", "wc0_sbnd"):
-        assert set(tasks) <= {"hit", "evt_nu", "light"}, "--labels wc_sbnd supports hit, evt_nu, light"
+        assert set(tasks) <= {"hit", "evt_nu", "light", "inst"}, "--labels wc_sbnd supports hit, evt_nu, light, inst"
         assert args.width == "native", "--labels wc_sbnd: real-data hits are already data-like (use --width native)"
         anyw = corpus.ev_array("wc_any" if args.labels == "wc_sbnd" else "wc0_any").astype(np.int64)
         lab_np["hit"] = (np.ones(len(anyw), bool), None)
         lab_np["evt_nu"] = (np.ones(len(anyw), bool), anyw)
+    inst_src = args.inst_src if args.inst_src != "auto" else ("wc" if args.labels in ("wc_sbnd", "wc0_sbnd") else "truth")
     lab_np["light"] = (lab_np["light"][0], None)
     lab_np["hit"] = (lab_np["hit"][0], None)
     lab = {t: (torch.from_numpy(lab_np[t][0]).to(dev),
@@ -343,14 +405,15 @@ def main(argv=None):
     blobs = bool(args.blobs or args.pos3d or (cfg_ is not None and (cfg_.use_blobs or cfg_.pos3d)))
     mk = lambda idx, shuffle, bs: torch.utils.data.DataLoader(
         EventDataset(corpus, idx, truth=True, wc_labels={"wc": True, "wc_sbnd": "pnd_nu", "wc0_sbnd": "pnd_nu_ct0"}
-                     .get(args.labels, False), blobs=blobs), batch_size=bs, shuffle=shuffle,
+                     .get(args.labels, False), blobs=blobs, inst=inst_src if "inst" in tasks else None),
+                     batch_size=bs, shuffle=shuffle,
         collate_fn=collate,
         num_workers=args.workers, pin_memory=True, drop_last=shuffle, persistent_workers=shuffle)
     mbs = max(1, args.bs // args.accum)
     trl = mk(tr, True, max(1, min(args.bs, max(2, len(tr) // 2)) // args.accum))
     val = mk(np.unique(np.concatenate(list(va.values()))), False, mbs)
     tel = mk(np.unique(np.concatenate(list(te.values()))), False, mbs)
-    info = dict(vars(args), tasks=tasks, n_train=len(tr), n_train_task={t: int(lab_np[t][0][tr].sum()) for t in tasks},
+    info = dict(vars(args), tasks=tasks, inst_src=inst_src if "inst" in tasks else None, n_train=len(tr), n_train_task={t: int(lab_np[t][0][tr].sum()) for t in tasks},
                 n_val={t: len(v) for t, v in va.items()}, n_test={t: len(v) for t, v in te.items()}, steps=steps,
                 n_trainable=sum(p.numel() for p in model.parameters() if p.requires_grad))
     print(json.dumps(info), flush=True)
@@ -387,7 +450,7 @@ def main(argv=None):
                 opt.zero_grad(set_to_none=True)
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 out = model(b)
-            losses = task_losses(out, b, lab, class_w)
+            losses = task_losses(out, b, lab, class_w, args.inst_cap)
             for t, l in losses.items():               # running loss scale per task
                 v = float(l.detach())
                 ema[t] = v if t not in ema else args.loss_ema * ema[t] + (1 - args.loss_ema) * v

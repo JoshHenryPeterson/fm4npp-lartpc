@@ -1,0 +1,7 @@
+{
+ "source": "Option B (variation, #18): beam-on Run 1 open data only, the period of our beam-off sample: spills per POT = 960,047 / 4.621253e18 (porting_sbndbuild03, pot/bnb-opendata-pot-per-pair.tsv); f = POT per spill x simulated events per POT = 4.8136e12 x 627,205 / 3.4290e19 (the same formula gives 0.074 with option A's spills per POT, against Xuyang's 0.0725).",
+ "pot_per_sim_event": 54671100000000.0,
+ "gates_per_off_event": 50.8955,
+ "f": 0.08805,
+ "spills_per_pot": 2.0774603770882053e-13
+}
